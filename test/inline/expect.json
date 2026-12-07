@@ -1,0 +1,22 @@
+{
+  "about": "Unit IP TurboFan inline pin (@zakkster/lite-pick). One row per caller literal of test/inline/driver.mjs (one balancer class in one tie mode, one process each). edges: callee SharedFunctionInfo name -> the EXACT number of `Inlining <callee> into <caller>` lines of --trace-turbo-inlining when the caller is forced into TurboFan; 0 pins an ABSENT edge. refused: an absent callee that V8 must also name in a `Cannot consider <callee> for inlining (reason: <text>)` line (it was reached and refused, not merely never called). Every value was TYPED IN from the IP-0 measurement of 2026-12-06 23:39 UTC (node v26.8.2, V8 14.6.202.34-node.28, darwin arm64, Pick.js sha256 66302491, 3 identical runs per caller, the same counts for 2 .. 2000 warm invocations and with all 13 callers in one process); never computed from Pick.js. V8 names the OUTERMOST function being compiled after `into`, so a nested inline (nextBelow inside _draw inside pick) is pinned through the caller literal. The other absent edges are the cold fallbacks the warm workload never reaches (_kthEligible, _sweep, _sparsePick), the tie-mode sibling body (pick / _pickRandom), and what sits behind the refused PeakEWMA _pickAt (_draw, nextBelow). Bytecode sizes are NOT pinned here: test/PickBytecode.test.js owns them.",
+  "pinned": {
+    "node": "v26.8.2",
+    "v8Prefix": "14.6.202.34"
+  },
+  "callers": [
+    { "caller": "call_RoundRobinBalancer", "cls": "RoundRobinBalancer", "ties": "none", "edges": { "pick": 1 } },
+    { "caller": "call_SmoothWRRBalancer", "cls": "SmoothWRRBalancer", "ties": "none", "edges": { "pick": 1 } },
+    { "caller": "call_P2cBalancer", "cls": "P2cBalancer", "ties": "none", "edges": { "pick": 1, "_draw": 3, "nextBelow": 3, "_kthEligible": 0 } },
+    { "caller": "call_LeastConnBalancer_rotate", "cls": "LeastConnBalancer", "ties": "rotate", "edges": { "pick": 1, "_pickRandom": 0 } },
+    { "caller": "call_LeastConnBalancer_random", "cls": "LeastConnBalancer", "ties": "random", "edges": { "_pickRandom": 1, "pick": 0 } },
+    { "caller": "call_SedBalancer_rotate", "cls": "SedBalancer", "ties": "rotate", "edges": { "pick": 1, "_pickRandom": 0 } },
+    { "caller": "call_SedBalancer_random", "cls": "SedBalancer", "ties": "random", "edges": { "_pickRandom": 1, "pick": 0 } },
+    { "caller": "call_NqBalancer_rotate", "cls": "NqBalancer", "ties": "rotate", "edges": { "pick": 1, "_pickRandom": 0, "nextBelow": 0 } },
+    { "caller": "call_NqBalancer_random", "cls": "NqBalancer", "ties": "random", "edges": { "_pickRandom": 1, "nextBelow": 1, "pick": 0 } },
+    { "caller": "call_WeightedRandomBalancer", "cls": "WeightedRandomBalancer", "ties": "none", "edges": { "pick": 1, "nextBelow": 1, "_sparsePick": 0 } },
+    { "caller": "call_ConsistentHashBalancer", "cls": "ConsistentHashBalancer", "ties": "none", "edges": { "pick": 1, "_pickSlot": 1, "_sweep": 0 } },
+    { "caller": "call_BoundedLoadBalancer", "cls": "BoundedLoadBalancer", "ties": "none", "edges": { "pick": 1, "_pickSlot": 1, "_sweep": 0 } },
+    { "caller": "call_PeakEwmaBalancer", "cls": "PeakEwmaBalancer", "ties": "none", "edges": { "pick": 1, "_pickAt": 0, "_draw": 0, "nextBelow": 0 }, "refused": { "_pickAt": "exceeds bytecode limit" } }
+  ]
+}

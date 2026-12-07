@@ -325,7 +325,7 @@ Found on the way:
   empty the repo or a directory that is not a previous build.
 - **The browser smoke run tests what deploys**: it builds the site into a temporary directory and serves THAT
   (`serve.mjs --root`), adding the hub (redirect from the site root, the graph renders, every relative link 200).
-- **Deploy** (`ci.yml`): from `main` pushes only, after `test`, `test-node18`, `gates`, `capstone` and
+- **Deploy** (`ci.yml`): from `main` pushes only, after `test`, `test-node18`, `pins-node26`, `gates`, `capstone` and
   `types-compat`; builds `_site` with site.mjs, uploads it, deploys with actions/deploy-pages. Requires the repo's
   Pages source set to GitHub Actions.
 

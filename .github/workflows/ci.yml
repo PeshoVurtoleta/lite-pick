@@ -52,6 +52,44 @@ jobs:
           node-version: 18
       - run: npm test
 
+  # The exact-version pins. test/PickBytecode.test.js (its 16 "BC-3 pin" rows: the bytecode length of the
+  # 16 pick / _pick* bodies in its TABLE) and test/PickInline.test.js (every child-backed row: V8's TurboFan inlining trace) assert
+  # only when process.version equals their PIN_NODE ('v26.8.2' in both files); on any other Node those rows
+  # are named skips, so the `test` matrix above (node 20/22/24) and `test-node18` skip them, and no other
+  # job runs the two files. This job RUNS them: `npm test` on the pinned Node, then a step that fails unless
+  # the two files report 0 skipped (a pin that was skipped proved nothing). Each of the two files also checks,
+  # on every Node and every OS, that this job's node-version equals its PIN_NODE (their "CI-1" rows), so the
+  # leg cannot drift off the pin.
+  # A Node bump here must re-measure and re-pin BOTH files (PIN_NODE, the TABLE lengths of PickBytecode,
+  # test/inline/expect.json of PickInline) in the same commit.
+  # The pins were measured on darwin arm64; ubuntu x64 is UNVERIFIED: a red on another OS is a finding, not
+  # a re-run. No Windows leg: PickInline skips its child-backed rows on win32 by design.
+  pins-node26:
+    name: pins-node26 (node 26.8.2 / ${{ matrix.os }} -- exact-version pins)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # test/SoakAB.test.js teeth anchors `git show 2a08567:Pick.js` (the 1.1.0 kernel)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.8.2'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # `npm test` is green whether the pins asserted or skipped, so prove they RAN: the runner's summary
+      # of the two files must end a line with `skipped 0`. bash runs with pipefail here, so a failing
+      # `node --test` fails the step through the tee; no summary line at all fails the grep (fail closed).
+      - name: the exact-version pins RAN (0 skipped)
+        shell: bash
+        run: |
+          node --test test/PickBytecode.test.js test/PickInline.test.js | tee "$RUNNER_TEMP/pins-node26.log"
+          grep -Eq 'skipped 0$' "$RUNNER_TEMP/pins-node26.log"
+
   # The heavy, timing-sensitive gates on one pinned runner. test:perf pins its own semi-space
   # flags in the script; torture needs --expose-gc (also in the script).
   gates:
@@ -173,14 +211,15 @@ jobs:
         run: npx -y -p typescript@5 tsc -p tsconfig.es2022.json
 
   # Capstone P4: publish the site -- the hub (pickEcosystem/), the live system and the simulated Pool Scope -- to
-  # GitHub Pages, only from main and only after EVERY gate above is green (lite-pick's own matrix and Node 18 floor, its allocation
+  # GitHub Pages, only from main and only after EVERY gate above is green (lite-pick's own matrix and Node 18 floor,
+  # its exact-version pins on Node 26.8.2, its allocation
   # gates, the types against the packed tarball, and the capstone, whose browser smoke run already drove this exact
   # site build in headless Chrome). The site is built by pickEcosystem/live/site.mjs: exactly what the pages reach
   # (no node_modules, tests or research), with the root redirecting to the hub. Needs Settings -> Pages ->
   # Source: GitHub Actions.
   deploy:
     name: deploy (GitHub Pages)
-    needs: [test, test-node18, gates, capstone, types-compat]
+    needs: [test, test-node18, pins-node26, gates, capstone, types-compat]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

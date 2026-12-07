@@ -33,6 +33,13 @@
  *        default the repo's Pick.js), and this file hands its own LITE_PICK_MODULE on to the live rows, so
  *        the pin runs on a frozen and on an edited build. The seam test runs the pin on a byte-identical
  *        temp copy and requires identical edge counts.
+ * CI tie (CI-1, every Node and OS, no child, no skip): the pin only runs on Node v26.8.2, so a hosted leg
+ *        must RUN that Node: job `pins-node26` of .github/workflows/ci.yml. One row reads ci.yml, isolates
+ *        that job (its header to the next top-level job key) and FAILS unless its ONE setup-node
+ *        node-version is PIN_NODE without the "v", it runs `npm test`, a `node --test` line (the "pins
+ *        ran, 0 skipped" step) names this file, and a `grep` line on `skipped 0$` checks that none was
+ *        skipped. A missing ci.yml or job is a FAIL, never a skip. A Node bump re-measures and re-pins
+ *        expect.json, PIN_NODE and that job in the same commit.
  *
  * MUST-FAIL controls (each its own test, each judged by the same verdict()):
  *   (a) NEVEROPT  a caller that never reaches TurboFan (driver --never-opt).
@@ -45,10 +52,13 @@
  *   (f) a deleted refusal line behind an absent edge.
  *   (g) two REAL children the spawn helper must report as they are: one that exits 2 (driver --bogus), one
  *       that exits 0 with the whole trace and one line on stderr (a temp copy ending in process.stderr.write).
+ *   (h) CI-1: a typed workflow text through the same ciTie(): the job on another Node version, the job
+ *       absent, no `npm test`, this file not named, no 0-skipped check -> a named FAIL each (no child,
+ *       every Node).
  *   plus verdict unit rows over a typed trace (no child, every Node).
  *
  * Temp copies are `.mjs` files in an mkdtemp dir (removed after the run); the suite never writes the repo.
- * 57 tests; on the pinned Node 31 children (13 live, 13 on the copy, 5 control children), at most CAP at a
+ * 59 tests; on the pinned Node 31 children (13 live, 13 on the copy, 5 control children), at most CAP at a
  * time, each with its own SIGKILL timeout.
  *
  * MIT (c) Zahary Shinikchiev <shinikchiev@yahoo.com>
@@ -772,4 +782,130 @@ test('IP-4 control (g): a REAL child that exits 2, and one that exits 0 with a l
     assert.deepEqual(failing(quiet), [], fmt(quiet));
     assert.equal(quiet.acc, live.acc);
     t.diagnostic('BOGUS ' + v1.noVerdict.slice(0, 120).replace(/\n/g, ' ') + ' | STDERR ' + v2.noVerdict.replace(/\n/g, ' '));
+});
+
+// ---- CI-1: the hosted leg that RUNS these pins (.github/workflows/ci.yml job `pins-node26`) --------------
+// No child, no skip, every Node and every OS. A missing ci.yml or a missing job is a FAILURE (fail closed).
+
+const CI_YML = fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url));
+const CI_JOB = 'pins-node26';
+const CI_SELF = 'test/PickInline.test.js';
+
+/**
+ * The non-comment lines of job `job` in a workflow text, from its header to the next top-level key (a job
+ * key at 2 spaces, or a key at column 0); null unless the header `  <job>:` occurs EXACTLY once.
+ */
+function ciJobLines(yml, job) {
+    const lf = '\n' + String(yml).replace(/\r\n/g, '\n');
+    const head = '\n  ' + job + ':\n';
+    const a = lf.indexOf(head);
+    if (a < 0 || lf.indexOf(head, a + 1) >= 0) return null;
+    const rest = lf.slice(a + head.length);
+    const b = rest.search(/^(?: {2})?[A-Za-z_][\w-]*:/m);
+    return (b < 0 ? rest : rest.slice(0, b)).split('\n').filter((l) => !/^\s*#/.test(l));
+}
+
+/**
+ * '' when job `pins-node26` of the workflow text `yml` runs the pins of `self` on `pinNode`: ONE setup-node
+ * node-version equal to pinNode without its "v", a `run: npm test` step, a `node --test` line naming `self`
+ * (the "pins ran, 0 skipped" step) and a `grep` line on `skipped 0$` (the check that none was skipped). Else
+ * the named failure; `yml` not a string = unreadable = FAIL.
+ */
+function ciTie(yml, pinNode, self) {
+    if (typeof yml !== 'string') return 'ci.yml is not readable (' + CI_YML + '): the pins of ' + self + ' run on no hosted leg';
+    if (typeof pinNode !== 'string' || !/^v\d+\.\d+\.\d+$/.test(pinNode)) return 'PIN_NODE ' + pinNode + ' is not an exact vX.Y.Z';
+    const lines = ciJobLines(yml, CI_JOB);
+    if (lines === null) return 'ci.yml has no `' + CI_JOB + ':` job (missing or doubled): the pins of ' + self + ' run on no hosted leg';
+    const at = 'ci.yml job ' + CI_JOB + ': ';
+    if (!lines.some((l) => /^\s*-\s+uses:\s*actions\/setup-node@\S+(?:\s+#.*)?\s*$/.test(l))) return at + 'no actions/setup-node step';
+    const versions = [];
+    for (const l of lines) {
+        const m = /^\s*node-version:\s*(.*?)\s*$/.exec(l);
+        if (m !== null) versions.push(m[1].replace(/\s+#.*$/, '').replace(/^(['"])(.*)\1$/, '$2'));
+    }
+    if (versions.length !== 1) return at + versions.length + ' node-version lines, expected exactly 1';
+    if (versions[0] !== pinNode.slice(1)) {
+        return at + 'node-version is ' + versions[0] + ', not ' + pinNode.slice(1) + ' (PIN_NODE of ' + self +
+            '): a Node bump re-measures and re-pins in the same commit';
+    }
+    if (!lines.some((l) => /^\s*-\s+run:\s*npm test\s*$/.test(l))) return at + 'no `run: npm test` step';
+    const cmds = lines.map((l) => l.trim().replace(/^(?:-\s+)?run:\s*/, ''));
+    const named = cmds.some((c) => { const w = c.split(/\s+/); return w[0] === 'node' && w[1] === '--test' && w.includes(self); });
+    if (!named) return at + 'no `node --test` line names ' + self + ' (the "pins ran, 0 skipped" step)';
+    const checked = cmds.some((c) => c.split(/\s+/)[0] === 'grep' && c.includes('skipped 0$'));
+    if (!checked) return at + 'no `grep` line on `skipped 0$`: nothing proves the pins ran (0 skipped)';
+    return '';
+}
+
+test('CI-1 tie: ci.yml job ' + CI_JOB + ' runs `npm test` and this file on Node ' + PIN_NODE + ', and checks 0 skipped (no child, no skip)', T, () => {
+    let yml = null;
+    try { yml = readFileSync(CI_YML, 'utf8'); } catch { yml = null; }
+    assert.equal(ciTie(yml, PIN_NODE, CI_SELF), '');
+});
+
+test('CI-1 control: another Node version, an absent job, no `npm test`, another file, no 0-skipped check -> a named FAIL of the same ciTie()', T, () => {
+    const pin = PIN_NODE.slice(1);
+    const other = pin.replace(/\d+$/, (d) => String(Number(d) + 1));
+    // a neighbour job that has EVERYTHING the tie asks for: nothing of it may count for pins-node26
+    const leg = (name) => '  ' + name + ':\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: "' + pin +
+        '"\n      - run: npm test\n      - run: node --test ' + CI_SELF + "\n      - run: grep -Eq 'skipped 0$' log\n\n";
+    const USES = '      - uses: actions/setup-node@v4   # the one setup\n';
+    const V = "          node-version: '" + pin + "'   # the pin\n";
+    const RUN = '      - run: npm test\n      - name: the pins ran\n';
+    const RAN = '          node --test test/PickBytecode.test.js test/PickInline.test.js | tee log\n';
+    const GREP = "          grep -Eq 'skipped 0$' log\n";
+    const JOB = '  # a comment proves nothing: node-version: ' + other + '\n  ' + CI_JOB + ':\n    steps:\n' + USES + '        with:\n' + V + RUN +
+        '        shell: bash\n        run: |\n' + RAN + GREP + '\n';
+    const PRE = 'name: CI\n\njobs:\n';
+    const GOOD = PRE + leg('before-leg') + JOB + leg('after-leg');
+    const tie = (text) => ciTie(text, PIN_NODE, CI_SELF);
+    const cut = (from, to) => {
+        assert.equal(GOOD.split(from).length - 1, 1, 'the control anchor is not unique: ' + from);
+        return GOOD.replace(from, () => to);
+    };
+    const AT = 'ci.yml job pins-node26: ';
+    assert.equal(tie(GOOD), '', 'the clean twin: every text below differs from it in ONE place');
+    assert.equal(tie(GOOD.replace(/\n/g, '\r\n')), '', 'a CRLF checkout');
+    assert.equal(tie(cut(V, '          node-version: ' + pin + '\n')), '', 'an unquoted version');
+    // (1) the job pins another Node
+    assert.equal(tie(cut(V, "          node-version: '" + other + "'\n")), AT + 'node-version is ' + other + ', not ' + pin +
+        ' (PIN_NODE of ' + CI_SELF + '): a Node bump re-measures and re-pins in the same commit');
+    assert.equal(tie(cut(V, '          node-version: ' + pin.replace(/\.\d+\.\d+$/, '') + '\n')).indexOf(AT + 'node-version is ' +
+        pin.replace(/\.\d+\.\d+$/, '') + ', not ' + pin + ' '), 0, 'a major is not the exact pin');
+    assert.equal(tie(cut(V, '          node-version: ${{ matrix.node }}\n')).indexOf(AT + 'node-version is ${{ matrix.node }}, not '), 0);
+    assert.equal(tie(cut(V, '          # node-version: ' + pin + '\n')), AT + '0 node-version lines, expected exactly 1',
+        'a comment is not a pin, and a neighbour\'s version is not this job\'s');
+    assert.equal(tie(cut(V, V + V)), AT + '2 node-version lines, expected exactly 1');
+    assert.equal(tie(cut(USES, '      - uses: actions/setup-python@v5\n')), AT + 'no actions/setup-node step');
+    // (2) the job is absent (or doubled): the neighbours pin and run everything, and it is still a FAIL
+    const NOJOB = 'ci.yml has no `pins-node26:` job (missing or doubled): the pins of ' + CI_SELF + ' run on no hosted leg';
+    assert.equal(tie(PRE + leg('before-leg') + leg('after-leg')), NOJOB, 'absent');
+    assert.equal(tie(cut('  ' + CI_JOB + ':\n', '  pins-node27:\n')), NOJOB, 'renamed');
+    assert.equal(tie(cut('  ' + CI_JOB + ':\n', '    ' + CI_JOB + ':\n')), NOJOB, 'not a top-level job key');
+    assert.equal(tie(PRE + leg('before-leg') + JOB + JOB + leg('after-leg')), NOJOB, 'doubled');
+    assert.equal(tie(''), NOJOB, 'an empty file');
+    assert.equal(tie(null).indexOf('ci.yml is not readable ('), 0, 'an unreadable file is a FAIL, not a skip');
+    assert.equal(tie(undefined).indexOf('ci.yml is not readable ('), 0);
+    // (3) the job does not run the suite, or its "pins ran" line does not name this file
+    assert.equal(tie(cut(RUN, '      - name: the pins ran\n')), AT + 'no `run: npm test` step');
+    assert.equal(tie(cut(RUN, '      - run: npm run test:types\n      - name: the pins ran\n')), AT + 'no `run: npm test` step');
+    const NOFILE = AT + 'no `node --test` line names ' + CI_SELF + ' (the "pins ran, 0 skipped" step)';
+    assert.equal(tie(cut(RAN, RAN.replace(' ' + CI_SELF, ''))), NOFILE, 'the line names the other file only');
+    assert.equal(tie(cut(RAN, '          echo ' + CI_SELF + '\n')), NOFILE, 'named, but not run');
+    assert.equal(tie(cut(RAN, '          # ' + RAN.trim() + '\n')), NOFILE, 'a comment is not a run');
+    // (4) the job does not check that nothing was skipped: `npm test` is green on skipped pins
+    const NOGREP = AT + 'no `grep` line on `skipped 0$`: nothing proves the pins ran (0 skipped)';
+    assert.equal(tie(cut(GREP, '')), NOGREP, 'the check is gone, and a neighbour\'s check is not this job\'s');
+    assert.equal(tie(cut(GREP, '          # ' + GREP.trim() + '\n')), NOGREP, 'a comment is not a check');
+    assert.equal(tie(cut(GREP, "          echo 'skipped 0$'\n")), NOGREP, 'named, but not checked');
+    assert.equal(tie(cut(GREP, "          grep -Eq 'skipped [0-9]+$' log\n")), NOGREP, 'any skip count is not 0 skipped');
+    assert.equal(tie(cut(RUN, '      - run: npm test || true\n      - name: the pins ran\n')), AT + 'no `run: npm test` step', 'a masked exit status is not the suite');
+    assert.equal(tie(cut(RAN, RAN.replace('node --test ', 'node '))), NOFILE, 'without --test node runs the FIRST file only');
+    assert.equal(tie(cut(RAN + GREP, '      - run: node --test ' + CI_SELF + "\n      - run: grep -Eq 'skipped 0$' log\n")), '', 'the inline `- run:` form');
+    // the pin literal itself, and the block isolation
+    assert.equal(ciTie(GOOD, pin, CI_SELF), 'PIN_NODE ' + pin + ' is not an exact vX.Y.Z');
+    assert.equal(ciTie(GOOD, 'v' + pin.replace(/\.\d+$/, ''), CI_SELF), 'PIN_NODE v' + pin.replace(/\.\d+$/, '') + ' is not an exact vX.Y.Z');
+    assert.equal(ciJobLines(GOOD, 'nope'), null);
+    assert.deepEqual(ciJobLines(GOOD + 'env:\n    X: npm test\n', 'after-leg'), leg('after-leg').split('\n').slice(1), 'a key at column 0 ends the last job');
+    assert.deepEqual(ciJobLines(GOOD, 'before-leg'), leg('before-leg').split('\n').slice(1), 'the next job (and the comment above it) is not this job');
 });

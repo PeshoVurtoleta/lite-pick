@@ -8,3 +8,6 @@
 
 # Burst-session handoff (local only; see ~/.claude/CLAUDE.md "Burst sessions")
 /.handoff/
+
+# IDE state (WebStorm)
+/.idea/

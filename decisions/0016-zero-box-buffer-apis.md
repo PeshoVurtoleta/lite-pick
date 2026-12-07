@@ -62,3 +62,13 @@ type check. A non-number `i` (BigInt / string / Symbol / object) is UNSPECIFIED 
 so `0n` / `'0'` alias slot 0, a Symbol reads undefined, and an object's `Symbol.toPrimitive` / `toString` / `valueOf`
 runs. No test pins that behaviour. The cold query `PeakEwmaBalancer.ewmaAt(i, now)`, which has no PerfGate lane, does
 check: a non-number `i` or `now` returns NaN, never coerced (test/IndexType.test.js).
+
+## Amendment 2026-12-07: the `_pickAt` body is over TurboFan's inline limit and is measured NOT inlined
+
+On node v26.8.2 the PeakEWMA `_pickAt` body (the shared pick body named under "One body, no duplication") is 576 B of
+bytecode, over TurboFan's 460 B `--max-inlined-bytecode-size`, and it is MEASURED not inlined into `pick` (the
+TurboFan inline pin; V8's own reason is "exceeds bytecode limit"), so `pick(now)` pays one real call to `_pickAt`.
+`PeakEwmaBalancer#pick` itself is 27 B and the pin shows it inlined into its caller under the pin's conditions only
+(the caller forced into TurboFan, one balancer class per process); it does not show that every `pick(now)` call is
+inlined. Both facts are gated: test/PickBytecode.test.js (length and over-the-limit) and test/PickInline.test.js (the
+inline pin).

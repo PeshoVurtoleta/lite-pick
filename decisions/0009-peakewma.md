@@ -216,3 +216,12 @@ P2C-random on `pick`) or separating the marker from the clock; the user chose th
   lanes on a -1.7e15 clock (`pickFrom`, `recordRttFrom`). Timing, darwin / arm64 Node 26.8.2, separate processes,
   min of 7, load ~3.3 (new vs 1.1.1): `pickFrom` 33.9 vs 33.7-33.8 ns (noise); `recordRttFrom` 9.0 vs 8.1-8.8 ns
   (the extra byte store). x64 / Node 22 not measured.
+
+## Amendment 2026-12-07: the `_pickAt` body is over TurboFan's inline limit and is measured NOT inlined
+
+On node v26.8.2 the `_pickAt` body is 576 B of bytecode, over TurboFan's 460 B `--max-inlined-bytecode-size`, and it
+is MEASURED not inlined into `pick` (the TurboFan inline pin; V8's own reason is "exceeds bytecode limit"), so
+`pick(now)` pays one real call to `_pickAt`. `PeakEwmaBalancer#pick` itself is 27 B and the pin shows it inlined into
+its caller under the pin's conditions only (the caller forced into TurboFan, one balancer class per process); it does
+not show that every `pick(now)` call is inlined. Both facts are gated: test/PickBytecode.test.js (length and
+over-the-limit) and test/PickInline.test.js (the inline pin).

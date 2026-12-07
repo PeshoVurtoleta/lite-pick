@@ -563,6 +563,17 @@ duck-typed and imports NOTHING from lite-query.
 - `npm run fuzz`      -- the seeded invariant fuzzer (the state-machine attack): strict-mode
   state-synchronisation invariants after every op, per strategy; prints the seed on failure.
 - `npm test` / `npm run test:types` -- node:test boundary suite + tsc type-surface check.
+- `npm test` also carries: the bytecode-size pin (`test/PickBytecode.test.js`) and the TurboFan inline pin
+  (`test/PickInline.test.js`), both pins asserting only on node v26.8.2 (the bytecode limit check runs on every Node),
+  run by CI job `pins-node26`; the ties work-count test (`test/TiesCount.test.js`); the tree-shake test
+  (`test/TreeShake.test.js`).
+- Tree-shaking limit: each balancer class tree-shakes to its own closure under esbuild (gated:
+  `test/TreeShake.test.js`); the constants, `Prng`, `VERSION`, `CODES` and four of the six `/pool` exports still carry
+  the unused base class today.
+- On demand, NOT in `verify` (exact-pinned devDependency `@zakkster/lite-utils`; each runs `node
+  test/tools/lite-utils-run.mjs <tool>.sh`; `<tool>` is the script name, except `inline-budget-diff` ->
+  `inlining-budget-diff.sh`): `npm run inline-budget-diff`, `bytecode-budget`, `deopt-diff`, `shape-diff`,
+  `code-size-diff`, `import-audit` (backs `sideEffects: false`).
 
 ## Composes with
 

@@ -28,6 +28,37 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   version fails, `llms.txt` must carry exactly one `version:` line (case-insensitive; zero = stamp removed, two = an
   ambiguous duplicate, both fail) and it must read exactly `Version: X.Y.Z` (`v1.2.0`, `Version:1.2.0`, `1.2` or
   trailing text fail). Before this only the semver shape of `VERSION` was checked; nothing compared the sites.
+- **`@zakkster/lite-utils` 1.4.2 adopted as an exact-pinned devDependency (test-only, no shipped file).** Six npm
+  scripts run its V8 tools on demand, each as `node test/tools/lite-utils-run.mjs <tool>.sh` (`<tool>` is the script
+  name, except `inline-budget-diff` -> `inlining-budget-diff.sh`): `inline-budget-diff`, `bytecode-budget`,
+  `deopt-diff`, `shape-diff`, `code-size-diff` and `import-audit`. They are not part of `verify`.
+  `test/LiteUtils.test.js` and `test/LiteUtilsTools.test.js` are in `npm test`; the `import-audit` test backs
+  `"sideEffects": false`. Runtime dependencies stay zero.
+- **Bytecode-size pin: `test/PickBytecode.test.js` (test-only, no shipped file).** 16 (class, method) rows, the
+  `pick` / `_pick*` bodies. On every Node each body must be <= V8's `--max-inlined-bytecode-size` (parsed from that
+  Node's `node --v8-options`; 460 B on node v26.8.2), except `PeakEwmaBalancer#_pickAt`, which must be OVER it. On
+  node v26.8.2 only, each length must also equal its pinned value (`_pickAt` is 576 B, PeakEWMA `pick` is 27 B); on
+  any other Node the pins are a named skip.
+- **TurboFan inline pin: `test/PickInline.test.js` (test-only, no shipped file).** With `test/inline/driver.mjs` and
+  `test/inline/expect.json`, on node v26.8.2: 13 callers (the hot classes x their tie modes), 33 edges, one process
+  each. It pins that `PeakEwmaBalancer#pick` (27 B) inlines and `_pickAt` does NOT (V8's own refusal line, "exceeds
+  bytecode limit", is pinned), so a PeakEWMA pick pays one real call to `_pickAt`.
+- **CI job `pins-node26` (test-only, no shipped file).** `.github/workflows/ci.yml` runs on node 26.8.2 (ubuntu and
+  macos): `npm test`, then a step that runs the two pin files and fails unless they report 0 skipped. The Pages
+  deploy needs it. Each pin file has a "CI-1" row tying the job's node-version to its `PIN_NODE`.
+- **Ties work-count test: `test/TiesCount.test.js` (test-only, no shipped file).** A deterministic work count for
+  `ties: 'random'` vs `'rotate'` on LeastConn / SED / NQ: N = 512 picks per cell, capacity 64, 16 cells x 2 modes = 32
+  pinned rows, counted on the engine (reads of the caller's `eligible` array), not timed. Two half-idle NQ cells pin
+  how often `'random'` falls to a full scan: 30 of 512 (5.859%) and 24 of 512 (4.688%).
+- **Tree-shake test: `test/TreeShake.test.js` (test-only, no shipped file; adds the test-only devDependency `esbuild`
+  ^0.28.2).** 27 export rows (`Pick.js` 21, `Pool.js` 6), each bundled alone with esbuild. FINDING: 11 are CLEAN
+  (`BalancerBase` and the ten balancer classes: the bundle is the export plus its real closure) and 16 are pinned as
+  KNOWN RESIDUE: the `Pick.js` constants, `Prng`, `VERSION` and `CODES`, and four of the six `/pool` exports (`Pool`,
+  `liteQueryFetcher`, `CODES`, `VERSION`) still carry the unused `BalancerBase` block (R1, the computed `[_INSPECT]`
+  member key in `BalancerBase`); `/pool`'s `CODES`, `VERSION`, `POOL_CHANNEL_DISPATCH` and `POOL_CHANNEL_SETTLE` carry
+  the unused channel reads (R2). The engine fix is not in this release yet. A bare import of `Pick.js` or of `Pool.js`
+  bundles to nothing (no declaration or top-level statement kept) and esbuild reports `ignored-bare-import`
+  (`sideEffects: false` is honoured). On the Node 18 no-install CI leg the esbuild-backed rows are named skips.
 
 ### Changed
 

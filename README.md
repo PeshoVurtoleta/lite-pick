@@ -8,7 +8,7 @@
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/@zakkster/lite-pick?style=for-the-badge)](https://bundlephobia.com/result?p=@zakkster/lite-pick)
 [![npm downloads](https://img.shields.io/npm/dm/@zakkster/lite-pick?style=for-the-badge&color=blue)](https://www.npmjs.com/package/@zakkster/lite-pick)
 [![npm total downloads](https://img.shields.io/npm/dt/@zakkster/lite-pick?style=for-the-badge&color=blue)](https://www.npmjs.com/package/@zakkster/lite-pick)
-![Tree-Shakeable](https://img.shields.io/badge/tree--shakeable-yes-brightgreen)
+![Tree-Shakeable](https://img.shields.io/badge/tree--shakeable-strategies-brightgreen)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Types-informational)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
@@ -491,6 +491,19 @@ npm run witness    # pick throughput flatness across a pool-size sweep
 npm run balance    # peak-to-average vs the strategy ceiling + random foil (the anchor)
 npm run fuzz       # seeded invariant fuzzer: state-sync invariants after every op
 npm run verify     # all of the above
+```
+
+`npm test` also carries the bytecode-size pin (`test/PickBytecode.test.js`) and the TurboFan inline pin (`test/PickInline.test.js`); both pins assert only on node v26.8.2 (the bytecode limit check runs on every Node) and are run by CI job `pins-node26`. It also carries the ties work-count test (`test/TiesCount.test.js`) and the tree-shake test (`test/TreeShake.test.js`). Each balancer class tree-shakes to its own closure under esbuild (gated: `test/TreeShake.test.js`); the constants, `Prng`, `VERSION`, `CODES` and four of the six `/pool` exports still carry the unused base class today.
+
+On demand, not in `verify` (the exact-pinned devDependency `@zakkster/lite-utils`, each script runs `node test/tools/lite-utils-run.mjs <tool>.sh`; `<tool>` is the script name, except `inline-budget-diff` -> `inlining-budget-diff.sh`):
+
+```bash
+npm run inline-budget-diff
+npm run bytecode-budget
+npm run deopt-diff
+npm run shape-diff
+npm run code-size-diff
+npm run import-audit   # backs "sideEffects": false
 ```
 
 The zero-GC proof is two complementary tools kept separate (the suite's torture-harness discipline): a **retention** soak (`torture.mjs`, [`@zakkster/lite-leak`](https://www.npmjs.com/package/@zakkster/lite-leak) + [`@zakkster/lite-gc-profiler`](https://www.npmjs.com/package/@zakkster/lite-gc-profiler)) that proves `pick()` **retains** 0 B/op (it reports the retained B/op), and a node:test-native **allocation** gate (`test/perf/PerfGate.test.mjs`, [`@zakkster/lite-perf-gate`](https://www.npmjs.com/package/@zakkster/lite-perf-gate)) that proves `pick()` **allocates** 0 B/op by scavenge counting at a pinned 1 MB semi-space, and includes a `mustFail` scenario proving the instrument has teeth. For long-run drift, the endurance soak (`benchmark/soak/*`; `npm run soak`, `soak:teeth`, `soak:report`) exercises every strategy and the `/pool` layer under chaos with time-axis drift gates and per-strategy quality invariants (see [ADR 0014](./decisions/0014-soak-redesign.md)).

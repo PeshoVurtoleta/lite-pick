@@ -17,6 +17,21 @@
  *
  * mustFail: a "draw into a fresh []" step that MUST trip the gate (scavenges scale with
  * n), proving the instrument has teeth on the lite-pick surface.
+ *
+ * MUST ALLOCATE (unit NI, 2026-12-08), in the noinline run only (`npm run test:perf:noinline` = the same command plus
+ * `--max-inlined-bytecode-size=0`): the last test of this file measures the PLAIN `PeakEwmaBalancer.pick(now~1.7e15)`
+ * lane and FAILS unless it allocates. It proves the noinline run really runs with a caller V8 cannot inline into:
+ * the plain-argument method then boxes its clock into one 16 B HeapNumber per op, so the 0 B/op the `From` lanes
+ * read in that run is a result about the code and not about a flag V8 no longer honours. Measured: scavenges
+ * 3 at N / 24 at 8N on node v26.8.2 darwin arm64 (on 877f360: 1 local run with the script's flags
+ * (.handoff/evidence/NI/r1-today-noinline.log); the same reading in 2 runs that add --no-turbo-inlining
+ * --no-maglev-inlining (r2-both-off.log, r3-both-off-again.log)) and 3 / 25 on Node 22.23.3 linux (1 run: the
+ * hosted `gates` job 147114622736 on 877f360, ci-gates-877f360-job147114622736.log). The control asserts a floor
+ * and a scaling, never those counts -- see MUST_ALLOC_FLOOR below. In the default run (`npm run test:perf`, or a
+ * direct `node ... --test` run without the flag) it is a NAMED skip: there V8 may inline the call and the same lane
+ * reads 0 / 0 (r0-default.log in that folder, and the `test:perf` step of the same hosted job), which is the
+ * REPORT-ONLY lane's business. Under `npm run test:perf:noinline` it never skips: a script that lost the flag, or
+ * carries it in a non-canonical form, FAILS the control before it measures.
  */
 
 import { test, beforeEach, afterEach } from 'node:test';
@@ -51,6 +66,36 @@ function semiSpaceMB(flag) {
     }
     return NaN;
 }
+// FAIL-CLOSED noinline detector (unit NI). The run is "noinline" iff process.execArgv carries
+// `--max-inlined-bytecode-size` with the value EXACTLY 0 -- `--max-inlined-bytecode-size=0`, the spelling
+// `npm run test:perf:noinline` uses. Any other value (1, 00, an empty value), any other spelling (V8 also accepts
+// underscores) and a second occurrence that is not 0 are NOT noinline. The sibling limits
+// (`--max-inlined-bytecode-size-cumulative`, `-small`, ...) do not match: the flag is compared whole, or up to its
+// `=`. The separate-argument form `--max-inlined-bytecode-size 0` is read too (the `a === flag` branch, mirroring
+// semiSpaceMB), but node v26.8.2 refuses that form at startup (exit 9, "illegal value for flag
+// --max-inlined-bytecode-size of type int"), so the branch never matches in a live run there; it is kept, harmless.
+// What a NOT-noinline run means for the MUST ALLOCATE control at the end of this file depends on who started it:
+//   - under `npm run test:perf:noinline` (NOINLINE_SCRIPT: npm sets npm_lifecycle_event to the script's name) the
+//     control FAILS -- the script that exists to run with the flag ran without it (dropped, or non-canonical);
+//   - anywhere else (`npm run test:perf`, a direct `node ... --test` run without the flag) it skips by name
+//     instead of asserting on a run it cannot vouch for.
+function noInlineRun() {
+    const flag = '--max-inlined-bytecode-size';
+    const av = process.execArgv;
+    let seen = false;
+    for (let i = 0; i < av.length; i++) {
+        const a = av[i];
+        let v;
+        if (a === flag) v = i + 1 < av.length ? av[i + 1] : '';
+        else if (a.startsWith(flag + '=')) v = a.slice(flag.length + 1);
+        else continue;
+        if (v !== '0') return false;
+        seen = true;
+    }
+    return seen;
+}
+const NOINLINE = noInlineRun();
+const NOINLINE_SCRIPT = process.env.npm_lifecycle_event === 'test:perf:noinline';
 test('perf-gate: semi-space pinned to 1MB (min AND max) -- fail closed', () => {
     const max = semiSpaceMB('--max-semi-space-size');
     const min = semiSpaceMB('--min-semi-space-size');
@@ -1102,7 +1147,9 @@ zgcSuite({
 // which is boxed into a ~16 B HeapNumber at the NON-INLINED call boundary (measured, scales with op
 // count). These lanes REPRODUCE that path and PRINT its 8N scavenge count every run so the limitation
 // is visible; they do NOT assert and can NEVER fail the gate (report-only). Whether they read 0 or not
-// depends on whether V8 inlines the call into this loop, run to run. The remedy shipped in 1.1.0: the
+// depends on whether V8 inlines the call into this loop, run to run. (In the NOINLINE run V8 cannot inline it,
+// and the first of these lanes is then also GATED the other way round -- the MUST ALLOCATE control after this
+// test.) The remedy shipped in 1.1.0: the
 // `pickFrom` / `recordRttFrom` siblings (gated above at the same magnitudes) read the value from a
 // caller-owned typed-array slot, so nothing crosses a call boxed.
 const BIG_NOW = 1.7e15;            // a realistic hrtime-scale (ns) clock: a large double, not a Smi
@@ -1191,4 +1238,48 @@ test('perf-gate REPORT-ONLY: realistic-argument boxing of the plain methods (non
                 ' -- measurement skipped: ' + (e && e.message ? e.message : String(e)));
         }
     }
+});
+
+// ---------------------------------------------------------------------------
+// MUST ALLOCATE (GATING, noinline run only) -- the control that proves the noinline run is one (unit NI)
+// ---------------------------------------------------------------------------
+// `npm run test:perf:noinline` exists to show the worst case: a caller V8 will not inline into. Every `From` lane
+// reads 0 there -- but 0 is also what a run reads when the flag stops doing its job (a V8 that ignores it, or
+// another compiler tier that inlines anyway), and then the run would prove nothing. So ONE lane must allocate in
+// that run: the SAME scenario object as the first REPORT-ONLY lane, the plain `pick(now)` with a 1.7e15 clock,
+// which boxes that clock into one 16 B HeapNumber per op when the call is not inlined. Measured scavenges at
+// N / 8N (1.6M ops x 16 B = 25.6 MB through a 1 MB semi-space): 3 / 24 on node v26.8.2 darwin arm64 (on 877f360:
+// 1 local run with the script's flags (.handoff/evidence/NI/r1-today-noinline.log); the same reading in 2 runs
+// that add --no-turbo-inlining --no-maglev-inlining (r2-both-off.log, r3-both-off-again.log)) and 3 / 25 on
+// Node 22.23.3 linux (1 run: hosted `gates` job 147114622736 on 877f360, ci-gates-877f360-job147114622736.log).
+// A floor and a scaling, NOT an exact count: the same one box per op reads 24 on one platform and 25 on the other,
+// so an exact count would be a per-platform pin that moves with V8's new-space bookkeeping, not with this code.
+// The rule is lite-perf-gate's own positive-control rule (PerfGate.js CONTROL_FLOOR = 6, CONTROL_SCALE = 2; the
+// two constants are not exported, so they are restated here): 8N >= 6 scavenges AND 8N >= 2 x N. The floor is a
+// quarter of the measured count, and above what a run that DOES inline reads: this lane read 0 / 0 in the default
+// run on both platforms (r0-default.log; the `test:perf` step of the same hosted job), and the tier-up readings of
+// its sibling report lanes in that hosted default run were 0 / 1 (ConsistentHash) and 4 / 0 (recordRtt) -- a
+// `> 0` rule would take the first for a box. Every non-boxing reading seen (0 / 0, 0 / 1, 4 / 0) already fails
+// the FLOOR; the scaling clause is kept because it is lite-perf-gate's own positive-control rule.
+// Fail closed: measure() is not wrapped (a throw fails the test, unlike the report lanes above), and a NaN count
+// fails both comparisons. Under `npm run test:perf:noinline` the test never skips: without the exact flag in
+// process.execArgv its first assertion FAILS (see noInlineRun above). Anywhere else without the flag it is a
+// NAMED skip: there the lane may read 0 / 0 and nothing is claimed about it.
+const MUST_ALLOC_FLOOR = 6;    // scavenges at 8N (lite-perf-gate CONTROL_FLOOR)
+const MUST_ALLOC_SCALE = 2;    // 8N count / N count (lite-perf-gate CONTROL_SCALE)
+test('perf-gate MUST ALLOCATE (noinline run only): ' + peakEwmaPickReal.name + ' -- one HeapNumber per op', {
+    skip: NOINLINE || NOINLINE_SCRIPT ? false : 'asserts only in the noinline run (npm run test:perf:noinline, or ' +
+        'node with --max-inlined-bytecode-size=0); this run has neither, V8 may inline the call and the lane ' +
+        'reads 0 / 0 (the REPORT-ONLY line above)',
+}, async () => {
+    assert.ok(NOINLINE, 'npm run test:perf:noinline ran WITHOUT --max-inlined-bytecode-size=0 (exactly 0) in process.execArgv');
+    const r = await measure(peakEwmaPickReal, { N: 200000, k: 8 });
+    console.log('  MUST-ALLOCATE control | ' + peakEwmaPickReal.name + ' -- scavenges N: ' + r.minorLo +
+        '  8N: ' + r.minorHi + ' (need 8N >= ' + MUST_ALLOC_FLOOR + ' and 8N >= ' + MUST_ALLOC_SCALE + ' x N)');
+    assert.ok(r.minorHi >= MUST_ALLOC_FLOOR && r.minorHi >= MUST_ALLOC_SCALE * r.minorLo,
+        'the noinline run did NOT allocate on the plain-argument lane: ' + peakEwmaPickReal.name +
+        ' read scavenges N: ' + r.minorLo + '  8N: ' + r.minorHi + ' (need 8N >= ' + MUST_ALLOC_FLOOR +
+        ' and 8N >= ' + MUST_ALLOC_SCALE + ' x N). Either V8 inlined pick(now) although ' +
+        '--max-inlined-bytecode-size=0 is set, or the number no longer boxes: the 0 B/op this run reads on the ' +
+        'From lanes proves nothing until this is explained.');
 });

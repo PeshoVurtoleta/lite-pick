@@ -17,7 +17,8 @@
  *   S2  all 27 rows are CLEAN (residue pinned as [] everywhere): the two frozen-build roots are gone --
  *         R1  class BalancerBase kept unused because of its computed member key `[_INSPECT](...)` (frozen: Pick.js:338);
  *         R2  the module-level property reads `_ch.dispatch` / `.settle` (frozen: Pool.js:66-67).
- *       The README badge "tree-shakeable: yes" is true for every export on the ruled build (esbuild-only claim).
+ *       The README badge reads "tree-shakeable | strategies"; the true statement here is wider: 27 / 27 rows (every
+ *       export, not only the strategies) are clean on the ruled build (esbuild-only claim).
  *       One row measures the census from the bundles: 27 clean, 0 with residue. The R1 / R2 blocks, the `r1` / `r2`
  *       fields and the "cleaner than pinned" verdict stay: a residue name that comes back is "new residue" (red).
  *   S3  a bare `import '<file>'` bundles to nothing AND esbuild reports `ignored-bare-import` (package.json
@@ -27,12 +28,13 @@
  *       Each verdict line carries a `[V-...]` tag; every tag has a control that goes red without it.
  *       The collision rename is pinned as ABSENT: on the frozen build Pool.js's `_err` was emitted as `function _err2(`
  *       next to Pick.js's `_err` (R1 residue); with R1 gone no row has `_err2` (ERR2_ROWS = []).
- *       ROOT MUTANTS (controls c9-M0, c9-M1 .. c9-M6, c9-M1 rename): no bundle of the ruled build carries any
+ *       ROOT MUTANTS (controls c9-M0, c9-M1 .. c9-M6 incl. M4a / M5a, c9-M1 rename): no bundle of the ruled build carries any
  *       residue, so each control puts ONE ruled site back with a count-checked text replacement (exactly one match,
  *       else it fails) on a temp copy of both files; the verdict must name the exact, typed residue against the
  *       CLEAN pins. M1 = `[_INSPECT]() {}` back in the class; M2 = annotation off `_scratch(BalancerBase)`; M4 / M5
  *       = `_chOf(_ch, false | true)` back to the bare `_ch.dispatch` / `.settle` read; M6 = annotation off
- *       `_channels()`. M1 also brings `_err2` back (the live control of KIND._err2 and nodeOf's `_err2` branch).
+ *       `_channels()`. M4a / M5a = annotation-only drop on each `_chOf(_ch, false | true)` call (the bare call stays).
+ *       Seven must-be-red mutants (M1, M2, M4, M4a, M5, M5a, M6) + one pinned-clean (M3). M1 also brings `_err2` back (the live control of KIND._err2 and nodeOf's `_err2` branch).
  *       M3 (c9-M3) is PINNED CLEAN (ruling 2026-12-08): dropping the annotation on `Symbol.for(` (`_INSPECT`) leaves
  *       the judged rows clean -- esbuild treats `Symbol.for('<literal>')` as pure by itself, so that annotation is
  *       defensive, not load-bearing. RED there = a bundler change made it load-bearing: re-pin deliberately and
@@ -142,7 +144,7 @@ const ROOTS = {
     r1: { id: 'R1', what: 'class BalancerBase kept unused: computed member key `[_INSPECT](...)` (frozen build: Pick.js:338; gone on the ruled build)' },
     r2: { id: 'R2', what: 'module-level property reads `_ch.dispatch` / `_ch.settle` (frozen build: Pool.js:66-67; gone on the ruled build)' },
 };
-const BADGE_NOTE = 'README badge "tree-shakeable: yes": 27 / 27 rows are clean on the ruled build (esbuild ' + ESBUILD_VERSION + ' only)';
+const BADGE_NOTE = 'README badge "tree-shakeable | strategies" (the claim measured is wider): 27 / 27 rows, every export and not only the strategies, are clean on the ruled build (esbuild ' + ESBUILD_VERSION + ' only)';
 // The two residue blocks OF THE FROZEN BUILD (no row carries them now; the controls and the membership checks still use them).
 const R1_BLOCK = ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
     '_err', '_vIdx', 'BalancerBase'];
@@ -845,10 +847,24 @@ describe('TreeShake controls (must-fail inputs through the same verdict)', () =>
             },
         },
         {
+            id: 'M4a', file: 'Pool.js', root: 'r2', what: 'the pure annotation dropped on `_chOf(_ch, false)`',
+            search: PURE + '_chOf(_ch, false)', replace: '_chOf(_ch, false)',
+            red: {
+                'Pool.js VERSION': ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_chOf', '_ch', '_chDispatch'],
+            },
+        },
+        {
             id: 'M5', file: 'Pool.js', root: 'r2', what: '`_chOf(_ch, true)` back to the bare read `_ch.settle`',
             search: PURE + '_chOf(_ch, true)', replace: '_ch !== null ? _ch.settle : null',
             red: {
                 'Pool.js VERSION': ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chSettle'],
+            },
+        },
+        {
+            id: 'M5a', file: 'Pool.js', root: 'r2', what: 'the pure annotation dropped on `_chOf(_ch, true)`',
+            search: PURE + '_chOf(_ch, true)', replace: '_chOf(_ch, true)',
+            red: {
+                'Pool.js VERSION': ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_chOf', '_ch', '_chSettle'],
             },
         },
         {

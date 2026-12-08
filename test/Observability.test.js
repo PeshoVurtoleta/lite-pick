@@ -11,6 +11,15 @@
  *       build (STAT_REBUILDS), a keyed pick that leaves its home (STAT_DISPLACED). A shared slab adds up.
  *   D1. describe() for all ten strategies: the right strategy name, base fields, JSON-safe, a snapshot.
  *   D2. util.inspect prints the class name and the describe() fields.
+ *   D3. The inspect hook on the live module: an OWN property of BalancerBase.prototype (not of a subclass),
+ *       name '[nodejs.util.inspect.custom]', length 3, not a constructor, no own `prototype`, descriptor
+ *       { writable: true, enumerable: false, configurable: true }, and STRICT (hook.call(undefined, -1, {}) throws).
+ *   D4. The hook is strict in esbuild bundles of the live Pick.js: esm / cjs / iife x minify off / on (six cells).
+ *       Needs node_modules (named skip without; esbuild failing to load WITH node_modules is a failure).
+ *   D3c. Must-fail controls on mkdtemp copies of Pick.js: mE (enumerable: true) -> descriptor only; mF (function
+ *       expression instead of a method) -> constructor + prototype only; mS (no 'use strict') -> D3 and D4 esm
+ *       stay green, D4 cjs + iife go red in both minify settings. mU (D4 control): strictFailures(undefined) names
+ *       the missing hook instead of passing vacuously.
  *   C1. assertConsistent() passes on a clean balancer of every strategy, and throws LITE_PICK_INCONSISTENT
  *       on a direct eligible write, a non-0/1 eligible byte, a direct SmoothWRR / WeightedRandom weight
  *       write, and a BoundedLoad inflight change without note().
@@ -19,7 +28,13 @@
  *       RangeError LITE_PICK_INDEX; the unweighted strategies have no weightOf (Pool counts them as weight 1).
  */
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 import {
@@ -245,6 +260,147 @@ test('D2: util.inspect prints the class name and the snapshot', () => {
     assert.match(s, /strategy: 'SmoothWRR'/);
     assert.match(s, /eligibleWeight: 7/);
     assert.match(inspect({ a: { c: b } }, { depth: 1 }), /\[SmoothWRRBalancer\]/, 'past depth: the bare name');
+});
+
+// ---- D3 / D4: the inspect hook is a strict, non-constructor, non-enumerable own method ----------------------
+const HOOK_KEY = Symbol.for('nodejs.util.inspect.custom');
+const PICK_URL = new URL('../Pick.js', import.meta.url);
+const TMP_DIRS = [];
+after(() => { for (const d of TMP_DIRS) rmSync(d, { recursive: true, force: true }); });
+function tmp(tag) {
+    const d = mkdtempSync(join(tmpdir(), 'pick-obs-' + tag + '-'));
+    TMP_DIRS.push(d);
+    return d;
+}
+
+// Strictness verdict: a strict function called with this === undefined throws on `this.constructor` (TypeError);
+// a sloppy one gets the global object and returns a string. Error is matched by name (a vm realm has its own TypeError).
+function strictFailures(hook) {
+    if (typeof hook !== 'function') return ['strict: the hook is not a function (typeof ' + typeof hook + ')'];
+    try {
+        hook.call(undefined, -1, {});
+    } catch (e) {
+        return e && e.name === 'TypeError' ? [] : ['strict: threw something other than a TypeError'];
+    }
+    return ['strict: hook.call(undefined, -1, {}) did not throw (sloppy function)'];
+}
+
+// PURE: failure strings for the hook on (Base, Sub); [] = pass. BalancerBase is exported, so it is used directly.
+function hookVerdict(Base, Sub) {
+    const out = [];
+    const own = Object.getOwnPropertyDescriptor(Base.prototype, HOOK_KEY);
+    if (own === undefined) return ['own: no hook on BalancerBase.prototype'];
+    if (Object.getOwnPropertyDescriptor(Sub.prototype, HOOK_KEY) !== undefined) out.push('own: the hook is own on a subclass prototype');
+    const hook = own.value;
+    if (typeof hook !== 'function') return out.concat('own: the hook is not a function');
+    if (hook.name !== '[nodejs.util.inspect.custom]') out.push('name: ' + hook.name);
+    if (hook.length !== 3) out.push('length: ' + hook.length);
+    let isCtor = true;
+    try { Reflect.construct(function () {}, [], hook); } catch (e) { isCtor = false; }   // newTarget check, never runs the hook
+    if (isCtor) out.push('constructor: the hook is a constructor');
+    if (Object.prototype.hasOwnProperty.call(hook, 'prototype')) out.push('prototype: the hook has an own prototype');
+    if (own.writable !== true || own.enumerable !== false || own.configurable !== true || 'get' in own || 'set' in own) {
+        out.push('descriptor: writable=' + own.writable + ' enumerable=' + own.enumerable + ' configurable=' + own.configurable);
+    }
+    return out.concat(strictFailures(hook));
+}
+
+// ---- esbuild (install handling copied from TreeShake S5) ----
+const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
+const HAS_MODULES = existsSync(join(ROOT_DIR, 'node_modules'));
+const D4_SKIP = HAS_MODULES ? false : 'esbuild is a devDependency and nothing is installed (no node_modules next to package.json: ' +
+    'the Node 18 no-install CI leg); the bundle rows need `npm ci`';
+let esbuild = null;
+let esbuildLoadError = null;
+if (D4_SKIP === false) {
+    try {
+        const m = await import('esbuild');
+        esbuild = typeof m.buildSync === 'function' ? m : m.default;
+    } catch (e) {
+        esbuildLoadError = e;
+    }
+}
+
+// Bundle `pickPath` (re-exporting BalancerBase), evaluate it in-process, return the hook's strictness failures.
+function bundleStrict(pickPath, format, minify) {
+    const dir = tmp('b-' + format);
+    const entry = join(dir, 'entry.js');
+    writeFileSync(entry, "export { BalancerBase } from " + JSON.stringify(pickPath) + ";\n");
+    const r = esbuild.buildSync({ entryPoints: [entry], bundle: true, write: false, format, minify, globalName: format === 'iife' ? 'G' : undefined, logLevel: 'silent' });
+    const code = r.outputFiles[0].text;
+    let Base;
+    if (format === 'esm') {
+        const f = join(dir, 'out.mjs');
+        writeFileSync(f, code);
+        return import(pathToFileURL(f).href).then((m) => strictFailures(m.BalancerBase.prototype[HOOK_KEY]));
+    }
+    if (format === 'cjs') {
+        const f = join(dir, 'out.cjs');
+        writeFileSync(f, code);
+        Base = createRequire(f)(f).BalancerBase;
+    } else {
+        Base = vm.runInNewContext(code + ';G', {}).BalancerBase;
+    }
+    return Promise.resolve(strictFailures(Base.prototype[HOOK_KEY]));
+}
+
+// A mutated copy of Pick.js (single-match, count-checked), loaded as ESM; returns { path, mod }.
+const PICK_SRC = readFileSync(PICK_URL, 'utf8');
+async function mutant(tag, needle, replacement) {
+    assert.equal(PICK_SRC.split(needle).length - 1, 1, tag + ': the needle must match exactly once');
+    const dir = tmp('m-' + tag);
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
+    const path = join(dir, 'Pick.js');
+    writeFileSync(path, PICK_SRC.replace(needle, () => replacement));
+    return { path, mod: await import(pathToFileURL(path).href) };
+}
+const N_E = "Object.defineProperty(C.prototype, _INSPECT, { value: m[_INSPECT], writable: true, enumerable: false, configurable: true });";
+const N_F = '[_INSPECT](depth, options, inspect) {';
+const N_S = "function _scratch(C) {\n    'use strict';\n";
+
+test('D3: the inspect hook is an own, strict, non-constructor, non-enumerable method of BalancerBase.prototype', () => {
+    for (const [name, b] of all(8)) assert.deepEqual(hookVerdict(BalancerBase, b.constructor), [], name);
+});
+
+test('D4: the hook is strict in esbuild esm / cjs / iife bundles, minify off and on', { skip: D4_SKIP }, async () => {
+    assert.equal(esbuildLoadError, null, 'node_modules exists but esbuild did not load -- a FAILURE, never a skip: ' +
+        String(esbuildLoadError && esbuildLoadError.message));
+    assert.equal(typeof esbuild.buildSync, 'function');
+    const pickPath = fileURLToPath(PICK_URL);
+    for (const format of ['esm', 'cjs', 'iife']) {
+        for (const minify of [false, true]) {
+            assert.deepEqual(await bundleStrict(pickPath, format, minify), [], format + ' minify=' + minify);
+        }
+    }
+});
+
+test('D4 control mU: a bundle with NO hook is a named failure, never a vacuous pass', () => {
+    assert.deepEqual(strictFailures(undefined), ['strict: the hook is not a function (typeof undefined)']);
+});
+
+test('D3 control mE: enumerable: true -> the verdict names the descriptor and nothing else', async () => {
+    const { mod } = await mutant('mE', N_E, N_E.replace('enumerable: false', 'enumerable: true'));
+    assert.deepEqual(hookVerdict(mod.BalancerBase, mod.SmoothWRRBalancer),
+        ['descriptor: writable=true enumerable=true configurable=true']);
+});
+
+test('D3 control mF: a function expression instead of a method -> constructor + own prototype, nothing else', async () => {
+    const { mod } = await mutant('mF', N_F, '[_INSPECT]: function (depth, options, inspect) {');
+    assert.deepEqual(hookVerdict(mod.BalancerBase, mod.SmoothWRRBalancer), [
+        'constructor: the hook is a constructor',
+        'prototype: the hook has an own prototype',
+    ]);
+});
+
+test("control mS: without 'use strict' D3 (ESM import) and D4 esm stay GREEN, D4 cjs + iife go RED (both minify)", { skip: D4_SKIP }, async () => {
+    const { path, mod } = await mutant('mS', N_S, 'function _scratch(C) {\n');
+    assert.deepEqual(hookVerdict(mod.BalancerBase, mod.SmoothWRRBalancer), [], 'module code is strict: D3 stays green');
+    const RED = ['strict: hook.call(undefined, -1, {}) did not throw (sloppy function)'];
+    for (const minify of [false, true]) {
+        assert.deepEqual(await bundleStrict(path, 'esm', minify), [], 'esm minify=' + minify);
+        assert.deepEqual(await bundleStrict(path, 'cjs', minify), RED, 'cjs minify=' + minify);
+        assert.deepEqual(await bundleStrict(path, 'iife', minify), RED, 'iife minify=' + minify);
+    }
 });
 
 test('C1: assertConsistent passes clean, throws LITE_PICK_INCONSISTENT on each misuse', () => {

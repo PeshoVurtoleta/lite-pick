@@ -95,3 +95,52 @@ attempt, ok, error, aborted }`, once per attempt, from `Pool.run` only (never th
   keep their literals; `test/Codes.test.js` is the census: the key set equals the d.ts union, every thrown code
   (`_err(X, 'LITE_PICK_*'` / `code = 'LITE_PICK_*'`) is a key, and every key is thrown somewhere (the census
   skips the CODES block itself, or "every key used" would pass trivially).
+
+## Amendment 2026-12-08 (unreleased): the inspect hook and the Pool channels move out of bundler roots
+
+- **What moved, and why.** Fork 3's hook was a computed `[Symbol.for('nodejs.util.inspect.custom')]` member of
+  `class BalancerBase`; a computed member key made esbuild keep the whole class in every bundle that takes anything
+  from `Pick.js`. The hook is now installed once at module load by a cold installer, `_scratch(BalancerBase)` (which
+  also returns the stats scratch slab), with `Object.defineProperty(..., { writable: true, enumerable: false,
+  configurable: true })`; the function is a method of an object literal inside a function-level `'use strict'`.
+  Fork 5's channels were bare module-level property reads on the pair (`_ch.dispatch` / `_ch.settle`); they now come
+  from one cold helper, `_chOf(ch, settle)`, with a null guard (no pair -> both null). Sources: `Pick.js` :141-142
+  and :401-428; `Pool.js` :50-78.
+- **What a `/* @__PURE__ */` annotation promises.** The annotated CALL has no side effect the bundler must keep when
+  its result is unused. It is the author's promise, not checked by the bundler, and it becomes FALSE if the callee
+  ever gains a side effect something else relies on. One case is deliberate: `_scratch` DOES have a side effect (it
+  installs the hook on the prototype). The annotation is sound only because every construction reads the slab it
+  returns, so a bundle that keeps any balancer class keeps the call (comment above `Pick.js` :410). A bundle with no
+  balancer class has nothing to print.
+- **The five sites this change adds.** FOUR are load-bearing on esbuild 0.28.2: `Pick.js`:428
+  `_scratch(BalancerBase)`, `Pool.js`:76 `_channels()`, `Pool.js`:77 `_chOf(_ch, false)`, `Pool.js`:78
+  `_chOf(_ch, true)`. ONE is defensive: `Pick.js`:142 `Symbol.for('nodejs.util.inspect.custom')`
+  (esbuild 0.28.2 already treats `Symbol.for('<literal>')` as pure; dropping that annotation stays clean).
+  Each load-bearing site has a must-be-red control in `test/TreeShake.test.js` (c9-M2, c9-M6, c9-M4a,
+  c9-M5a); the defensive one has a pinned-clean control (c9-M3). `Pick.js`:124 (`CODES`, `Object.freeze`) is an
+  older sixth annotation: not part of this change, and it has no mutant in `test/TreeShake.test.js`.
+- **Identity kept, and where it is gated.** The hook is an own, non-enumerable, writable, configurable method of
+  `BalancerBase.prototype` (not own on any of the ten strategies' prototypes), name `[nodejs.util.inspect.custom]`,
+  length 3, not a constructor, strict in esm / cjs / iife bundles (`test/Observability.test.js` D3 and D4). Channel
+  loading is one `process.getBuiltinModule` call and two `channel()` calls, all-or-nothing
+  (`test/PoolChannels.test.js` P7 and P8). Both are DETERMINISTIC gates in `npm test`; no timing claim.
+- **Observable differences (all cold).** `Function.prototype.toString.call(BalancerBase)` 5883 -> 5416 chars; the
+  hook's own source text 352 -> 376 chars (indentation); V8's internal debug name of the hook function '' -> 'm',
+  measured in coverage `functionName` and `--print-bytecode` output; `hook.name`, `util.inspect` and the name in
+  stack frames / the CallSite API are unchanged (frame positions move with the source). Other tools that print V8
+  debug names (e.g. CPU profiles) were not probed.
+- **Correction to Fork 5's measurement line.** The 2026-10-04 line above says "the same 57-register `run` frame";
+  it is left as written. On 77ba67b (Pool.js 5ba809f1) and on 877f360 (Pool.js 4fda82f4), `Pool#run` measures 1774 B
+  of bytecode, 58 registers, 3 parameters (Node v26.8.2), unchanged by this change; the 57 is the 2026-10-04
+  measurement's own figure (the B5 build, not re-measured in this cycle).
+- **Limits.** esbuild 0.28.2 only (rollup, terser and webpack are untested). TreeShake rows: `minify: false` only
+  (`test/TreeShake.test.js` :8); D4's strictness cells run minify off and on. On the Node 18 no-install CI leg the
+  esbuild-backed rows are named skips (every TreeShake bundle row; Observability D4 and its control mS), so a
+  bundling regression and a lost `'use strict'` are seen only on the installed legs. Still running there:
+  Observability D3 and controls mE / mF / mU; PoolChannels P7 / P8 and controls mD / mT / mC / mL (they use a fake
+  `diagnostics_channel` behind a stubbed `process.getBuiltinModule`, so they need neither esbuild nor a real channel).
+  P7 snapshots its call counts at the end of the import, so channels created later (on a first run) are red
+  (control mL). Counts from this cycle's untimed runs (877f360 + the three test files; Node v26.8.2 (installed) and Node
+  v18.20.8 (no-install)): Observability 15 tests (Node 26: 15 pass; Node 18 no-install:
+  13 pass + 2 skipped), PoolChannels 15 (15 pass; 10 pass + 5 skipped), TreeShake 65 (65 pass; 10 pass + 55
+  skipped).

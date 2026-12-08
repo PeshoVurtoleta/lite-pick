@@ -52,13 +52,32 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   how often `'random'` falls to a full scan: 30 of 512 (5.859%) and 24 of 512 (4.688%).
 - **Tree-shake test: `test/TreeShake.test.js` (test-only, no shipped file; adds the test-only devDependency `esbuild`
   ^0.28.2).** 27 export rows (`Pick.js` 21, `Pool.js` 6), each bundled alone with esbuild 0.28.2; all 27 are CLEAN
-  (the bundle is the export plus its real closure, nothing else). Its controls include root mutants: five that put one
+  (the bundle is the export plus its real closure, nothing else). Its controls include root mutants: seven that put one
   residue root back each (the computed `[_INSPECT]` member in `BalancerBase`; the installer call's annotation; each of
-  the two `/pool` channel reads; the `_channels()` annotation) and must come back RED with their exact residue lists,
-  and one that pins a bundler fact: dropping the annotation on `Symbol.for('<literal>')` stays CLEAN on esbuild 0.28.2
-  (that annotation is defensive, not load-bearing there). A bare import of `Pick.js` or of `Pool.js` bundles to
-  nothing (no declaration or top-level statement kept) and esbuild reports `ignored-bare-import` (`sideEffects: false`
-  is honoured). On the Node 18 no-install CI leg the esbuild-backed rows are named skips.
+  the two `/pool` channel reads; the `_channels()` annotation; the annotation on each of the two `_chOf` calls) and
+  must come back RED with their exact residue lists, and one that pins a bundler fact: dropping the annotation on
+  `Symbol.for('<literal>')` stays CLEAN on esbuild 0.28.2 (that annotation is defensive, not load-bearing there). A
+  bare import of `Pick.js` or of `Pool.js` bundles to nothing (no declaration or top-level statement kept) and esbuild
+  reports `ignored-bare-import` (`sideEffects: false` is honoured). On the Node 18 no-install CI leg the esbuild-backed
+  rows are named skips.
+- **Inspect-hook identity and strictness: `test/Observability.test.js` D3 / D4 (test-only, no shipped file).** D3 pins
+  the hook on the live module: an own property of `BalancerBase.prototype` (and of none of the ten strategies'
+  prototypes), name `[nodejs.util.inspect.custom]`, length 3, not a constructor, no own `prototype`, descriptor
+  `{ writable: true, enumerable: false, configurable: true }`, strict (`hook.call(undefined, -1, {})` throws). D4 pins
+  it strict in esbuild bundles of the live `Pick.js`: esm / cjs / iife x minify off / on (six cells). Three controls on
+  mkdtemp copies of `Pick.js`: mE (`enumerable: true`) goes red on the descriptor only; mF (a function expression
+  instead of a method) goes red on constructor + `prototype` only; mS (no `'use strict'`) leaves D3 and D4 esm green
+  and turns D4 cjs + iife red in both minify settings. A fourth control, mU, feeds the
+  strictness verdict `undefined` (a missing hook) and expects a named failure, not a vacuous "strict".
+  D4 and mS are named skips on the Node 18 no-install leg; D3, mE, mF and mU still run there.
+- **Pool channel loading: `test/PoolChannels.test.js` P7 / P8 (test-only, no shipped file).** With a fake
+  `diagnostics_channel` behind a stubbed `process.getBuiltinModule`: P7 pins that loading `Pool.js` makes one
+  `getBuiltinModule` call and two `channel()` calls (dispatch, then settle) and that a run publishes one dispatch and
+  one settle on exactly that pair; P8 pins all-or-nothing (`channel()` throwing on the settle name, or a module
+  without `channel()`, leaves both channels off while the import and `run()` still resolve). Four must-fail controls
+  on mutated copies of `Pool.js`: mD (doubled builtin call) names the `getBuiltinModule` count; mT (per-channel
+  try/catch) names the dispatch publish count; mC (the `_chOf` null guard removed) names the failed import; mL
+  (channels created lazily on the first `run()`) names the calls after load. They run on every lane, with no skip.
 
 ### Changed
 
@@ -78,7 +97,10 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   operand (same length, same opcodes). Observable differences: `Function.prototype.toString.call(BalancerBase)` is
   shorter (5883 -> 5416 chars, the hook is no longer in the class text) and the hook function's own source text is 352
   -> 376 chars (indentation). The hook is still an own, non-enumerable, writable, configurable method of
-  `BalancerBase.prototype` with the same name and length.
+  `BalancerBase.prototype` with the same name and length. V8's internal debug name of the hook function also changes
+  from '' to 'm' (measured in coverage `functionName` and `--print-bytecode` output; `hook.name`, `util.inspect` and
+  the name in stack frames / the CallSite API are unchanged; other tools that print V8 debug names, e.g. CPU
+  profiles, were not probed). See ADR 0015, amendment 2026-12-08.
 
 - **Docs and test-comment housekeeping (no shipped code change).** The README `VERSION` example no longer hard-codes a
   version (it cannot go stale again). The 2026-10-05 audit's tie-bias finding is quoted exactly and identically at six

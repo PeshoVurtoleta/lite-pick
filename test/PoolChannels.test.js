@@ -13,9 +13,22 @@
  *       error); a run started INSIDE a subscriber gets a fresh object, so the outer event stays intact for the
  *       remaining subscribers.
  *   P5. Keyed (`key`) and latency (`now`) runs carry those fields; unsubscribing stops delivery.
+ *   P6. A settle nested on the stack gets a fresh message; the outer settle stays intact (M3).
+ *   P7. Loading Pool.js calls process.getBuiltinModule exactly once and channel() exactly twice (dispatch, then
+ *       settle); a run then publishes 1 dispatch + 1 settle on exactly that pair (fake diagnostics_channel).
+ *   P8. All-or-nothing: channel() throwing on the settle name, or a dc without channel(), leaves BOTH channels
+ *       off: the import resolves, run() resolves, and neither channel receives a publish.
+ *   Controls (must-fail, each on a mutated temp copy of Pool.js, exact failure list): mD doubled builtin call
+ *       -> P7 names the getBuiltinModule count; mT per-channel try/catch -> P8 names the dispatch publish count;
+ *       mC _chOf null guard removed -> P8 names the failed import; mL channels created lazily on the first run()
+ *       -> P7 names the calls after load. The unmutated copy gives [] on the same path.
  */
 
 import { test } from 'node:test';
+import { mkdtempSync, readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import dc from 'node:diagnostics_channel';
 import { P2cBalancer, ConsistentHashBalancer, PeakEwmaBalancer } from '../Pick.js';
@@ -182,4 +195,138 @@ test('P6 (M3): a settle nested ON THE STACK gets a fresh message; the outer sett
         dc.unsubscribe(POOL_CHANNEL_SETTLE, first);
         dc.unsubscribe(POOL_CHANNEL_SETTLE, second);
     }
+});
+
+// ---- P7 / P8: channel LOADING (fake diagnostics_channel; runs on every lane, no skip) ----
+
+const POOL_SRC = readFileSync(new URL('../Pool.js', import.meta.url), 'utf8');
+const PICK_PATH = new URL('../Pick.js', import.meta.url);
+
+/**
+ * Import a FRESH copy of Pool.js (optionally mutated source) in its own temp dir, with process.getBuiltinModule
+ * stubbed for the duration of the import AND the run (restored in finally): it counts calls and returns a fake dc whose channel objects
+ * record publishes by channel name. mode: 'ok' | 'throwSettle' (channel() throws for the settle name) |
+ * 'noChannel' (the dc has no channel function). Returns the observations; the real dc is never touched.
+ */
+async function loadFresh(src, mode) {
+    const tmp = mkdtempSync(join(tmpdir(), 'pick-p7-'));
+    const gbm = [], chan = [], pubs = {};
+    pubs[POOL_CHANNEL_DISPATCH] = 0; pubs[POOL_CHANNEL_SETTLE] = 0;
+    const fake = mode === 'noChannel' ? {} : {
+        channel(name) {
+            chan.push(name);
+            if (mode === 'throwSettle' && name === POOL_CHANNEL_SETTLE) throw new Error('no settle channel');
+            return { hasSubscribers: true, publish() { pubs[name]++; } };
+        },
+    };
+    const had = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
+    const obs = { gbm, chan, pubs, importErr: null, mod: null, pick: null };
+    try {
+        writeFileSync(join(tmp, 'package.json'), '{"type":"module"}');
+        writeFileSync(join(tmp, 'Pool.js'), src);
+        copyFileSync(PICK_PATH, join(tmp, 'Pick.js'));
+        Object.defineProperty(process, 'getBuiltinModule', {
+            configurable: true, writable: true, enumerable: had ? had.enumerable : false,
+            value: (id) => { gbm.push(id); return fake; },
+        });
+        try {
+            obs.mod = await import(pathToFileURL(join(tmp, 'Pool.js')).href);
+            obs.pick = await import(pathToFileURL(join(tmp, 'Pick.js')).href);
+        } catch (e) { obs.importErr = e; }
+        obs.gbmLoad = gbm.length; obs.chanLoad = chan.length;
+        if (obs.mod !== null) {
+            obs.inf = new Uint32Array(4);
+            obs.pool = new obs.mod.Pool(new obs.pick.P2cBalancer(4, up(4), obs.inf), obs.inf);
+            try { obs.out = await obs.pool.run(() => 'v'); obs.runOk = true; } catch (e) { obs.runOk = false; obs.runErr = e; }
+        }
+    } finally {
+        if (had) Object.defineProperty(process, 'getBuiltinModule', had); else delete process.getBuiltinModule;
+        rmSync(tmp, { recursive: true, force: true });
+    }
+    return obs;
+}
+
+/** PURE verdict for P7: failure strings, [] = pass. */
+function verdictP7(o) {
+    if (o.importErr !== null) return ['import failed: ' + o.importErr.name];
+    const f = [];
+    if (o.gbmLoad !== o.gbm.length || o.chanLoad !== o.chan.length) f.push('calls after load: getBuiltinModule +' + (o.gbm.length - o.gbmLoad) + ', channel +' + (o.chan.length - o.chanLoad));
+    if (o.gbm.length !== 1) f.push('getBuiltinModule calls: ' + o.gbm.length);
+    else if (o.gbm[0] !== 'node:diagnostics_channel') f.push('getBuiltinModule arg: ' + o.gbm[0]);
+    if (o.chan.length !== 2 || o.chan[0] !== POOL_CHANNEL_DISPATCH || o.chan[1] !== POOL_CHANNEL_SETTLE) f.push('channel calls: ' + o.chan.join(','));
+    if (!o.runOk) f.push('run rejected');
+    if (o.pubs[POOL_CHANNEL_DISPATCH] !== 1) f.push('dispatch publishes: ' + o.pubs[POOL_CHANNEL_DISPATCH]);
+    if (o.pubs[POOL_CHANNEL_SETTLE] !== 1) f.push('settle publishes: ' + o.pubs[POOL_CHANNEL_SETTLE]);
+    return f;
+}
+
+/** PURE verdict for P8 (all-or-nothing): the module loads, run() resolves with fn's value, 0 publishes on BOTH. */
+function verdictP8(o) {
+    if (o.importErr !== null) return ['import failed: ' + o.importErr.name];
+    const f = [];
+    if (!o.runOk) f.push('run rejected');
+    else if (o.out !== 'v') f.push('run value: ' + String(o.out));
+    if (o.pubs[POOL_CHANNEL_DISPATCH] !== 0) f.push('dispatch publishes: ' + o.pubs[POOL_CHANNEL_DISPATCH]);
+    if (o.pubs[POOL_CHANNEL_SETTLE] !== 0) f.push('settle publishes: ' + o.pubs[POOL_CHANNEL_SETTLE]);
+    return f;
+}
+
+/** Replace `needle` (must occur exactly once) with `rep` in Pool.js source. */
+function mutate(needle, rep) {
+    assert.equal(POOL_SRC.split(needle).length - 1, 1, 'mutation needle matches exactly once');
+    return POOL_SRC.replace(needle, () => rep);
+}
+
+const N_GBM = "const dc = process.getBuiltinModule('node:diagnostics_channel');";
+const N_RET = 'return { dispatch: dc.channel(POOL_CHANNEL_DISPATCH), settle: dc.channel(POOL_CHANNEL_SETTLE) };';
+const N_GUARD = '    if (ch === null) return null;\n';
+
+test('P7: loading Pool.js = 1 getBuiltinModule call, 2 channel() calls (dispatch, settle); a run publishes 1 + 1', async () => {
+    const o = await loadFresh(POOL_SRC, 'ok');
+    assert.deepEqual(verdictP7(o), []);
+    assert.deepEqual(o.gbm, ['node:diagnostics_channel']);
+    assert.deepEqual(o.chan, [POOL_CHANNEL_DISPATCH, POOL_CHANNEL_SETTLE]);
+});
+
+test('P8: channel() throwing on the settle name leaves BOTH channels off; run() still resolves', async () => {
+    const o = await loadFresh(POOL_SRC, 'throwSettle');
+    assert.deepEqual(o.chan, [POOL_CHANNEL_DISPATCH, POOL_CHANNEL_SETTLE], 'dispatch was created before the throw');
+    assert.deepEqual(verdictP8(o), []);
+    assert.equal(o.out, 'v');
+});
+
+test('P8: a dc without channel() leaves both channels off; run() still resolves', async () => {
+    const o = await loadFresh(POOL_SRC, 'noChannel');
+    assert.deepEqual(o.chan, []);
+    assert.deepEqual(verdictP8(o), []);
+});
+
+test('P7/P8 control for the controls: the unmutated copy passes through the same code path', async () => {
+    assert.deepEqual(verdictP7(await loadFresh(mutate(N_GBM, N_GBM), 'ok')), []);
+    assert.deepEqual(verdictP8(await loadFresh(mutate(N_GBM, N_GBM), 'throwSettle')), []);
+});
+
+test('P7 control mD: a doubled getBuiltinModule call is caught (names the count, nothing else)', async () => {
+    const src = mutate(N_GBM, "process.getBuiltinModule('node:diagnostics_channel'); " + N_GBM);
+    assert.deepEqual(verdictP7(await loadFresh(src, 'ok')), ['getBuiltinModule calls: 2']);
+});
+
+test('P8 control mT: per-channel try/catch (dispatch survives the settle throw) is caught', async () => {
+    const src = mutate(N_RET, 'let a = null, b = null; try { a = dc.channel(POOL_CHANNEL_DISPATCH); } catch {} '
+        + 'try { b = dc.channel(POOL_CHANNEL_SETTLE); } catch {} return { dispatch: a, settle: b };');
+    assert.deepEqual(verdictP8(await loadFresh(src, 'throwSettle')), ['dispatch publishes: 1']);
+});
+
+test('P8 control mC: the _chOf null guard removed fails the import', async () => {
+    const src = mutate(N_GUARD, '');
+    assert.deepEqual(verdictP8(await loadFresh(src, 'throwSettle')), ['import failed: TypeError']);
+});
+
+const N_CH3 = "const _ch = /* @__PURE__ */ _channels();\nconst _chDispatch = /* @__PURE__ */ _chOf(_ch, false);\nconst _chSettle = /* @__PURE__ */ _chOf(_ch, true);\n";
+const N_RUN = '    async run(fn, opts) {\n';
+test('P7 control mL: channels created lazily on the first run() are caught (names the calls after load, nothing else)', async () => {
+    assert.equal(POOL_SRC.split(N_RUN).length - 1, 1, 'mL: the run needle matches exactly once');
+    const src = mutate(N_CH3, 'let _ch = null;\nlet _chDispatch = null;\nlet _chSettle = null;\n')
+        .replace(N_RUN, () => N_RUN + '        if (_ch === null) { _ch = _channels(); _chDispatch = _chOf(_ch, false); _chSettle = _chOf(_ch, true); }\n');
+    assert.deepEqual(verdictP7(await loadFresh(src, 'ok')), ['calls after load: getBuiltinModule +1, channel +2']);
 });

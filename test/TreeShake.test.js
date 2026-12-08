@@ -1,5 +1,5 @@
 /**
- * @zakkster/lite-pick -- tree-shake gate (unit SH): what esbuild keeps per export, pinned to TODAY'S truth.
+ * @zakkster/lite-pick -- tree-shake gate (unit SH): what esbuild keeps per export, pinned to the RULED build (R1-Bs + R2-B).
  *
  *     node --test test/TreeShake.test.js
  *
@@ -7,28 +7,36 @@
  * size, no clock. ESBUILD-ONLY CLAIM: the devDependency esbuild (^0.28.2; 0.28.2 when the pins were measured) is
  * the only bundler tested; rollup / webpack / terser and `minify: true` are NOT covered.
  *
- * What it pins (ruling 2026-12-07, "gate today's truth now"; probe: 2026-12-07, esbuild 0.28.2,
- * node v26.8.2, darwin arm64, HEAD 99308c2):
+ * What it pins (rulings 2026-12-07 / 2026-12-08: shapes R1-Bs + R2-B; probe: esbuild 0.28.2,
+ * node v26.8.2, darwin arm64; ruled-build rows measured from the reference files, HEAD 77ba67b + the two ruled diffs):
  *   S1  for EVERY export K of Pick.js (21) and Pool.js (6), the bundle of
  *       `import { K } from '<file>'; globalThis.__keep = [K];` declares at top level EXACTLY
  *       K + CLOSURE[K] + RESIDUE[K] -- the literal ROWS table below, typed in from the probe, never derived from
  *       the bundle or from Pick.js at run time. Exact both ways: a new name is red ("new residue"), and a row
  *       that gets CLEANER is red too ("cleaner than pinned": the engine fix must re-pin in the same commit).
- *   S2  11 rows are CLEAN (BalancerBase + the ten *Balancer classes). 16 rows carry KNOWN RESIDUE, named in the
- *       test title and in the failure message by its root:
- *         R1  class BalancerBase is kept although unused, because its body has a computed member key
- *             (`[_INSPECT](...)`, Pick.js:338 when measured); it drags 8 more module-level statements;
- *         R2  the two module-level property reads `_ch !== null ? _ch.dispatch : null` / `.settle`
- *             (Pool.js:66-67 when measured); they drag `_ch = _channels()`, `_channels` and both channel names.
- *       So the README badge "tree-shakeable: yes" is true for the balancer classes only until the engine unit
- *       lands. One row measures the census from the bundles: exactly these 16, exactly these 11, 27 in all.
+ *   S2  all 27 rows are CLEAN (residue pinned as [] everywhere): the two frozen-build roots are gone --
+ *         R1  class BalancerBase kept unused because of its computed member key `[_INSPECT](...)` (frozen: Pick.js:338);
+ *         R2  the module-level property reads `_ch.dispatch` / `.settle` (frozen: Pool.js:66-67).
+ *       The README badge "tree-shakeable: yes" is true for every export on the ruled build (esbuild-only claim).
+ *       One row measures the census from the bundles: 27 clean, 0 with residue. The R1 / R2 blocks, the `r1` / `r2`
+ *       fields and the "cleaner than pinned" verdict stay: a residue name that comes back is "new residue" (red).
  *   S3  a bare `import '<file>'` bundles to nothing AND esbuild reports `ignored-bare-import` (package.json
  *       `"sideEffects": false` is read and honoured); the all-exports entry defines every export (the "esbuild
- *       emitted nothing" guard). The Pool.js all-exports bundle carries the R1 block: pinned as known residue.
+ *       emitted nothing" guard). Neither all-exports bundle carries residue.
  *   S4  ONE verdict function, shakeProblems(input) -> string[] ([] = pass), judges every row AND every control.
  *       Each verdict line carries a `[V-...]` tag; every tag has a control that goes red without it.
- *       The collision rename is pinned explicitly: Pool.js's `_err` is emitted as `function _err2(` exactly where
- *       Pick.js's `_err` (R1 residue) is in the same bundle -- the Pool and liteQueryFetcher rows.
+ *       The collision rename is pinned as ABSENT: on the frozen build Pool.js's `_err` was emitted as `function _err2(`
+ *       next to Pick.js's `_err` (R1 residue); with R1 gone no row has `_err2` (ERR2_ROWS = []).
+ *       ROOT MUTANTS (controls c9-M0, c9-M1 .. c9-M6, c9-M1 rename): no bundle of the ruled build carries any
+ *       residue, so each control puts ONE ruled site back with a count-checked text replacement (exactly one match,
+ *       else it fails) on a temp copy of both files; the verdict must name the exact, typed residue against the
+ *       CLEAN pins. M1 = `[_INSPECT]() {}` back in the class; M2 = annotation off `_scratch(BalancerBase)`; M4 / M5
+ *       = `_chOf(_ch, false | true)` back to the bare `_ch.dispatch` / `.settle` read; M6 = annotation off
+ *       `_channels()`. M1 also brings `_err2` back (the live control of KIND._err2 and nodeOf's `_err2` branch).
+ *       M3 (c9-M3) is PINNED CLEAN (ruling 2026-12-08): dropping the annotation on `Symbol.for(` (`_INSPECT`) leaves
+ *       the judged rows clean -- esbuild treats `Symbol.for('<literal>')` as pure by itself, so that annotation is
+ *       defensive, not load-bearing. RED there = a bundler change made it load-bearing: re-pin deliberately and
+ *       update the docs.
  *   S5  install handling as test/LiteUtils.test.js: esbuild is loaded with a dynamic import, so this file loads
  *       without it. NO node_modules next to package.json (the Node 18 no-install CI leg) -> every esbuild row
  *       is a NAMED skip. node_modules present but esbuild missing -> FAILURE, never a skip.
@@ -112,7 +120,7 @@ const POOL_IMPORTS = ['CODES', 'PICK_NONE', 'VERSION'];
 // Every module-level (column 0) declaration, in source order, with the kind the bundle must print it as.
 const PICK_DECLS = {
     VERSION: 'var', PICK_NONE: 'var', STAT_FALLBACK_SCANS: 'var', STAT_REBUILDS: 'var', STAT_DISPLACED: 'var',
-    STAT_COUNT: 'var', CODES: 'var', _STATS_SCRATCH: 'var', _INSPECT: 'var', _err: 'function', _sum: 'function',
+    STAT_COUNT: 'var', CODES: 'var', _INSPECT: 'var', _STATS_SCRATCH: 'var', _scratch: 'function', _err: 'function', _sum: 'function',
     _kthEligible: 'function', Prng: 'class', _vIdx: 'function', BalancerBase: 'class', RoundRobinBalancer: 'class',
     SmoothWRRBalancer: 'class', P2cBalancer: 'class', _TIE_MODES: 'var', _TIE_KEYS: 'var', _lev: 'function',
     _tieOpts: 'function', LeastConnBalancer: 'class', SedBalancer: 'class', NQ_IDLE_TRIES: 'var', NqBalancer: 'class',
@@ -120,38 +128,39 @@ const PICK_DECLS = {
     ConsistentHashBalancer: 'class', BoundedLoadBalancer: 'class', WeightedRandomBalancer: 'class',
 };
 const POOL_DECLS = {
-    POOL_CHANNEL_DISPATCH: 'var', POOL_CHANNEL_SETTLE: 'var', _channels: 'function', _ch: 'var', _chDispatch: 'var',
+    POOL_CHANNEL_DISPATCH: 'var', POOL_CHANNEL_SETTLE: 'var', _channels: 'function', _chOf: 'function', _ch: 'var', _chDispatch: 'var',
     _chSettle: 'var', _dMsg: 'var', _sMsg: 'var', _dDepth: 'var', _sDepth: 'var', _pubDispatch: 'function',
     _pubSettle: 'function', _pubSettleOk: 'function', _pubSettleErr: 'function', _pubSettleAbort: 'function',
     REPICK_LIMIT: 'var', _chooseUntried: 'function', _err: 'function', _clockInvalid: 'function',
     _attachFeedback: 'function', Pool: 'class', liteQueryFetcher: 'function',
 };
-// Bundle name -> kind. `_err2` is Pool.js's `_err`, renamed by esbuild when Pick.js's `_err` is in the same bundle.
+// Bundle name -> kind. `_err2` is Pool.js's `_err` renamed by esbuild when Pick.js's `_err` is in the same bundle:
+// no pinned row has it on the ruled build; the entry stays for the controls (it names the frozen-build residue).
 const KIND = Object.assign({}, PICK_DECLS, POOL_DECLS, { _err2: 'function' });
 
 const ROOTS = {
-    r1: { id: 'R1', what: 'class BalancerBase is kept unused: computed member key `[_INSPECT](...)` (Pick.js:338 when measured)' },
-    r2: { id: 'R2', what: 'module-level property reads `_ch.dispatch` / `_ch.settle` (Pool.js:66-67 when measured)' },
+    r1: { id: 'R1', what: 'class BalancerBase kept unused: computed member key `[_INSPECT](...)` (frozen build: Pick.js:338; gone on the ruled build)' },
+    r2: { id: 'R2', what: 'module-level property reads `_ch.dispatch` / `_ch.settle` (frozen build: Pool.js:66-67; gone on the ruled build)' },
 };
-const BADGE_NOTE = 'README badge "tree-shakeable: yes" is true for the balancer classes only until the engine unit lands';
-// The two residue blocks. A row's r1 / r2 is the block minus the names that row keeps as K or CLOSURE.
+const BADGE_NOTE = 'README badge "tree-shakeable: yes": 27 / 27 rows are clean on the ruled build (esbuild ' + ESBUILD_VERSION + ' only)';
+// The two residue blocks OF THE FROZEN BUILD (no row carries them now; the controls and the membership checks still use them).
 const R1_BLOCK = ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
     '_err', '_vIdx', 'BalancerBase'];
 const R2_BLOCK = ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch', '_chSettle'];
 
-// S1: one row per export. closure = what K really uses; r1 / r2 = KNOWN RESIDUE by root (rides along unused).
+// S1: one row per export. closure = what K really uses; r1 / r2 = KNOWN RESIDUE by root (all [] on the ruled build).
 const ROWS = [
     {
         entry: 'Pick.js', k: 'BalancerBase',
-        closure: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH',
-            '_INSPECT', '_err', '_vIdx'],
+        closure: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT', '_err', '_vIdx',
+            '_scratch', '_STATS_SCRATCH'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'BoundedLoadBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_vIdx', 'BalancerBase', 'CH_DEFAULT_M', 'CH_PROBE_LIMIT',
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', 'CH_DEFAULT_M', 'CH_PROBE_LIMIT',
             'chMix32', 'chIsPrime', 'ConsistentHashBalancer'],
         r1: [],
         r2: [],
@@ -159,66 +168,62 @@ const ROWS = [
     {
         entry: 'Pick.js', k: 'CH_DEFAULT_M',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'CH_PROBE_LIMIT',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'CODES',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'ConsistentHashBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_vIdx', 'BalancerBase', 'CH_DEFAULT_M', 'CH_PROBE_LIMIT',
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', 'CH_DEFAULT_M', 'CH_PROBE_LIMIT',
             'chMix32', 'chIsPrime'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'LeastConnBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_TIE_MODES', '_TIE_KEYS',
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_TIE_MODES', '_TIE_KEYS',
             '_lev', '_tieOpts'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'NqBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_TIE_MODES', '_TIE_KEYS',
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_TIE_MODES', '_TIE_KEYS',
             '_lev', '_tieOpts', 'NQ_IDLE_TRIES'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'P2cBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'PICK_NONE',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'PeakEwmaBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase',
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH',
             'P2cBalancer'],
         r1: [],
         r2: [],
@@ -226,154 +231,140 @@ const ROWS = [
     {
         entry: 'Pick.js', k: 'Prng',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'RoundRobinBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'STAT_COUNT',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', '_STATS_SCRATCH', '_INSPECT', '_err', '_vIdx',
-            'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'STAT_DISPLACED',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT', '_err', '_vIdx',
-            'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'STAT_FALLBACK_SCANS',
         closure: [],
-        r1: ['STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT', '_err', '_vIdx',
-            'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'STAT_REBUILDS',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT', '_err', '_vIdx',
-            'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'SedBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_TIE_MODES', '_TIE_KEYS',
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_TIE_MODES', '_TIE_KEYS',
             '_lev', '_tieOpts'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'SmoothWRRBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'VERSION',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'WeightedRandomBalancer',
-        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
-            '_STATS_SCRATCH', '_INSPECT', '_err', 'Prng', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+            '_err', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pool.js', k: 'CODES',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
-        r2: ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch', '_chSettle'],
+        r1: [],
+        r2: [],
     },
     {
         entry: 'Pool.js', k: 'POOL_CHANNEL_DISPATCH',
         closure: [],
         r1: [],
-        r2: ['POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch', '_chSettle'],
+        r2: [],
     },
     {
         entry: 'Pool.js', k: 'POOL_CHANNEL_SETTLE',
         closure: [],
         r1: [],
-        r2: ['POOL_CHANNEL_DISPATCH', '_channels', '_ch', '_chDispatch', '_chSettle'],
+        r2: [],
     },
     {
         entry: 'Pool.js', k: 'Pool',
-        closure: ['PICK_NONE', 'POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch',
-            '_chSettle', '_dMsg', '_sMsg', '_dDepth', '_sDepth', '_pubDispatch', '_pubSettle', '_pubSettleOk',
-            '_pubSettleErr', '_pubSettleAbort', 'REPICK_LIMIT', '_chooseUntried', '_err2', '_clockInvalid',
-            '_attachFeedback'],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', 'POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_chOf', '_ch',
+            '_chDispatch', '_chSettle', '_dMsg', '_sMsg', '_dDepth', '_sDepth', '_pubDispatch', '_pubSettle',
+            '_pubSettleOk', '_pubSettleErr', '_pubSettleAbort', 'REPICK_LIMIT', '_chooseUntried', '_err',
+            '_clockInvalid', '_attachFeedback'],
+        r1: [],
         r2: [],
     },
     {
         entry: 'Pool.js', k: 'VERSION',
         closure: [],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
-        r2: ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch', '_chSettle'],
+        r1: [],
+        r2: [],
     },
     {
         entry: 'Pool.js', k: 'liteQueryFetcher',
-        closure: ['PICK_NONE', 'POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch',
-            '_chSettle', '_dMsg', '_sMsg', '_dDepth', '_sDepth', '_pubDispatch', '_pubSettle', '_pubSettleOk',
-            '_pubSettleErr', '_pubSettleAbort', 'REPICK_LIMIT', '_chooseUntried', '_err2', '_clockInvalid',
-            '_attachFeedback', 'Pool'],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', 'POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_chOf', '_ch',
+            '_chDispatch', '_chSettle', '_dMsg', '_sMsg', '_dDepth', '_sDepth', '_pubDispatch', '_pubSettle',
+            '_pubSettleOk', '_pubSettleErr', '_pubSettleAbort', 'REPICK_LIMIT', '_chooseUntried', '_err',
+            '_clockInvalid', '_attachFeedback', 'Pool'],
+        r1: [],
         r2: [],
     },
-
 ];
 
 // S3: the all-exports bundles. k = every export of the entry; closure = the module-level names they use.
 const ALL = {
     'Pick.js': {
-        closure: ['_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_kthEligible', '_vIdx', '_TIE_MODES', '_TIE_KEYS',
-            '_lev', '_tieOpts', 'NQ_IDLE_TRIES', 'chMix32', 'chIsPrime'],
+        closure: ['_scratch', '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_kthEligible', '_vIdx', '_TIE_MODES',
+            '_TIE_KEYS', '_lev', '_tieOpts', 'NQ_IDLE_TRIES', 'chMix32', 'chIsPrime'],
         r1: [],
         r2: [],
     },
     'Pool.js': {
-        closure: ['PICK_NONE', '_channels', '_ch', '_chDispatch', '_chSettle', '_dMsg', '_sMsg', '_dDepth', '_sDepth',
-            '_pubDispatch', '_pubSettle', '_pubSettleOk', '_pubSettleErr', '_pubSettleAbort', 'REPICK_LIMIT',
-            '_chooseUntried', '_err2', '_clockInvalid', '_attachFeedback'],
-        r1: ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_STATS_SCRATCH', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase'],
+        closure: ['PICK_NONE', '_channels', '_chOf', '_ch', '_chDispatch', '_chSettle', '_dMsg', '_sMsg', '_dDepth',
+            '_sDepth', '_pubDispatch', '_pubSettle', '_pubSettleOk', '_pubSettleErr', '_pubSettleAbort', 'REPICK_LIMIT',
+            '_chooseUntried', '_err', '_clockInvalid', '_attachFeedback'],
+        r1: [],
         r2: [],
     },
 };
 
 // S2: the census, typed separately from ROWS (the census row measures it from the bundles).
-const CENSUS_CLEAN = ['Pick.js BalancerBase', 'Pick.js BoundedLoadBalancer', 'Pick.js ConsistentHashBalancer',
-    'Pick.js LeastConnBalancer', 'Pick.js NqBalancer', 'Pick.js P2cBalancer', 'Pick.js PeakEwmaBalancer',
-    'Pick.js RoundRobinBalancer', 'Pick.js SedBalancer', 'Pick.js SmoothWRRBalancer', 'Pick.js WeightedRandomBalancer'];
-const CENSUS_RESIDUE = {
-    'Pick.js CH_DEFAULT_M': 'R1', 'Pick.js CH_PROBE_LIMIT': 'R1', 'Pick.js CODES': 'R1', 'Pick.js PICK_NONE': 'R1',
-    'Pick.js Prng': 'R1', 'Pick.js STAT_COUNT': 'R1', 'Pick.js STAT_DISPLACED': 'R1', 'Pick.js STAT_FALLBACK_SCANS': 'R1',
-    'Pick.js STAT_REBUILDS': 'R1', 'Pick.js VERSION': 'R1',
-    'Pool.js CODES': 'R1+R2', 'Pool.js POOL_CHANNEL_DISPATCH': 'R2', 'Pool.js POOL_CHANNEL_SETTLE': 'R2',
-    'Pool.js Pool': 'R1', 'Pool.js VERSION': 'R1+R2', 'Pool.js liteQueryFetcher': 'R1',
-};
-// S4: the rows in which esbuild renames Pool.js's `_err` to `_err2` (Pick.js's `_err` is R1 residue there).
-const ERR2_ROWS = ['Pool.js Pool', 'Pool.js liteQueryFetcher'];
+const CENSUS_CLEAN = ['Pick.js BalancerBase', 'Pick.js BoundedLoadBalancer', 'Pick.js CH_DEFAULT_M',
+    'Pick.js CH_PROBE_LIMIT', 'Pick.js CODES', 'Pick.js ConsistentHashBalancer', 'Pick.js LeastConnBalancer',
+    'Pick.js NqBalancer', 'Pick.js P2cBalancer', 'Pick.js PICK_NONE', 'Pick.js PeakEwmaBalancer', 'Pick.js Prng',
+    'Pick.js RoundRobinBalancer', 'Pick.js STAT_COUNT', 'Pick.js STAT_DISPLACED', 'Pick.js STAT_FALLBACK_SCANS',
+    'Pick.js STAT_REBUILDS', 'Pick.js SedBalancer', 'Pick.js SmoothWRRBalancer', 'Pick.js VERSION',
+    'Pick.js WeightedRandomBalancer', 'Pool.js CODES', 'Pool.js POOL_CHANNEL_DISPATCH', 'Pool.js POOL_CHANNEL_SETTLE',
+    'Pool.js Pool', 'Pool.js VERSION', 'Pool.js liteQueryFetcher'];
+const CENSUS_RESIDUE = {};   // ruled build (R1-Bs + R2-B): no export carries residue
+// S4 (collision rename): empty. Pick.js's `_err` is no longer in any Pool.js bundle, so Pool.js's `_err` keeps its name.
+const ERR2_ROWS = [];
 
 const rowKey = (row) => row.entry + ' ' + row.k;
 function rootsOf(row) {
@@ -582,7 +573,7 @@ function sourceClosure(g, start) {
     return [...seen].sort();
 }
 // A pinned bundle name of a row -> its source node. In a Pool.js bundle `_err2` is Pool.js's `_err`; a plain
-// `_err` is Pick.js's while the R1 block is pinned in that row, Pool.js's once it is not.
+// `_err` is Pick.js's while a row pins it as r1, Pool.js's otherwise (always, on the ruled build).
 function nodeOf(row, name) {
     if (row.entry === 'Pick.js') return 'Pick.js#' + name;
     if (name === '_err2') return 'Pool.js#_err';
@@ -613,11 +604,11 @@ describe('TreeShake pins and source (no esbuild needed) -- ' + SRC_DIR, () => {
         for (const r of ROWS) if (rootsOf(r) !== '') residue[rowKey(r)] = rootsOf(r);
         assert.deepEqual(clean, CENSUS_CLEAN.slice().sort());
         assert.deepEqual(residue, CENSUS_RESIDUE);
-        assert.equal(clean.length, 11);
-        assert.equal(Object.keys(residue).length, 16);
+        assert.equal(clean.length, 27);
+        assert.equal(Object.keys(residue).length, 0);
     });
 
-    test('pins: the `_err` -> `_err2` collision rename is pinned in exactly the Pool / liteQueryFetcher rows', () => {
+    test('pins: no `_err2` collision rename on the ruled build (ERR2_ROWS is empty; Pool.js `_err` is CLOSURE under its own name)', () => {
         const withErr2 = ROWS.filter((r) => r.closure.concat(r.r1, r.r2, [r.k]).includes('_err2')).map(rowKey).sort();
         assert.deepEqual(withErr2, ERR2_ROWS.slice().sort());
         for (const key of ERR2_ROWS) {
@@ -626,7 +617,9 @@ describe('TreeShake pins and source (no esbuild needed) -- ' + SRC_DIR, () => {
             assert.ok(row.r1.includes('_err'), key + ': _err (Pick.js _err) is R1 residue');
             assert.ok(!row.closure.includes('_err'), key + ': plain _err is not CLOSURE here');
         }
-        assert.ok(ALL['Pool.js'].closure.includes('_err2') && ALL['Pool.js'].r1.includes('_err'));
+        assert.deepEqual(ERR2_ROWS, []);
+        assert.ok(findRow('Pool.js Pool').closure.includes('_err') && !findRow('Pool.js Pool').closure.includes('_err2'));
+        assert.ok(ALL['Pool.js'].closure.includes('_err') && !ALL['Pool.js'].closure.includes('_err2') && ALL['Pool.js'].r1.length === 0);
         assert.equal(KIND._err2, 'function');
     });
 
@@ -645,11 +638,11 @@ describe('TreeShake pins and source (no esbuild needed) -- ' + SRC_DIR, () => {
         }
     });
 
-    test('source: every module-level declaration is pinned with its kind, and nothing else (34 + 22)', () => {
+    test('source: every module-level declaration is pinned with its kind, and nothing else (35 + 23)', () => {
         assert.deepEqual(sourceDecls(SRC_TEXT['Pick.js']), PICK_DECLS);
         assert.deepEqual(sourceDecls(SRC_TEXT['Pool.js']), POOL_DECLS);
-        assert.equal(Object.keys(PICK_DECLS).length, 34);
-        assert.equal(Object.keys(POOL_DECLS).length, 22);
+        assert.equal(Object.keys(PICK_DECLS).length, 35);
+        assert.equal(Object.keys(POOL_DECLS).length, 23);
     });
 
     test('source: CLOSURE[K] of every row equals the reference closure of K in the source text', () => {
@@ -703,14 +696,14 @@ describe('TreeShake rows: esbuild ' + ESBUILD_VERSION + ' (esbuild-only claim) o
         const title = roots === ''
             ? 'row ' + rowKey(row) + ': CLEAN -- exactly K + its closure (' + row.closure.length + ')'
             : 'row ' + rowKey(row) + ': KNOWN RESIDUE ' + roots + ' -- exactly K + closure (' + row.closure.length +
-                ') + residue (' + (row.r1.length + row.r2.length) + '); badge true for the balancer classes only';
+                ') + residue (' + (row.r1.length + row.r2.length) + ')';
         test(title, { skip: INSTALL_SKIP }, () => {
             const probs = shakeProblems({ built: build(namedEntry(srcFile(row.entry), [row.k])), want: wantOf(row) });
             assert.deepEqual(probs, [], rowMessage('row ' + rowKey(row), roots, probs));
         });
     }
 
-    test('census (S2): measured from the bundles -- exactly these 16 exports carry residue, these 11 are clean, 27 in all', { skip: INSTALL_SKIP }, () => {
+    test('census (S2): measured from the bundles -- all 27 exports are clean, none carries residue', { skip: INSTALL_SKIP }, () => {
         const clean = [];
         const residue = {};
         for (const row of ROWS) {
@@ -743,13 +736,13 @@ describe('TreeShake rows: esbuild ' + ESBUILD_VERSION + ' (esbuild-only claim) o
         assert.deepEqual(probs, [], rowMessage('all-exports Pick.js', '', probs));
     });
 
-    test('all 6 Pool.js exports imported -> all 6 defined + closure + KNOWN RESIDUE R1 (the BalancerBase block)', { skip: INSTALL_SKIP }, () => {
+    test('all 6 Pool.js exports imported -> all 6 defined, exactly their closure, no residue', { skip: INSTALL_SKIP }, () => {
         const want = Object.assign({ k: EXPORTS['Pool.js'] }, ALL['Pool.js']);
         const probs = shakeProblems({ built: build(namedEntry(srcFile('Pool.js'), EXPORTS['Pool.js'])), want });
-        assert.deepEqual(probs, [], rowMessage('all-exports Pool.js', 'R1', probs));
+        assert.deepEqual(probs, [], rowMessage('all-exports Pool.js', '', probs));
     });
 
-    test('collision rename in the bundle: `function _err2(` (Pool.js) next to `function _err(` (Pick.js) in exactly the pinned rows', { skip: INSTALL_SKIP }, () => {
+    test('collision rename in the bundle: `function _err2(` appears in no row (ERR2_ROWS is empty on the ruled build)', { skip: INSTALL_SKIP }, () => {
         const seen = [];
         for (const row of ROWS) {
             const built = build(namedEntry(srcFile(row.entry), [row.k]));
@@ -814,16 +807,140 @@ describe('TreeShake controls (must-fail inputs through the same verdict)', () =>
         assert.deepEqual(judgeRR(realRR().text + '\nvar PICK_NONE = -2;\n'), ['declared 2x: PICK_NONE (want 1)']);
     });
 
-    test('control (c9): a RESIDUE bundle judged against a CLEAN pin -> the verdict sees all 9 residue names', { skip: INSTALL_SKIP }, () => {
-        const probs = shakeProblems({ built: build(namedEntry(srcFile('Pick.js'), ['VERSION'])), want: { k: ['VERSION'], closure: [], r1: [], r2: [] } });
-        assert.deepEqual(probs, R1_BLOCK.map((n) => 'new residue: unexpected top-level declaration ' + n));
+    // ---- c9: the ROOT MUTANTS ----------------------------------------------------------------------------------
+    // No bundle of the ruled build carries residue, so the residue input is MADE: each mutant puts ONE ruled site
+    // back (`search` -> `replace`, exactly one match in the file, else the control fails) on a temp copy of both
+    // files, and every row named in `red` must come back with exactly that residue when judged against its CLEAN
+    // pin. The lists are typed in from a measured run (esbuild 0.28.2, node v26.8.2, 2026-12-08), in the order the
+    // bundle declares the names. Why these rows: `<file> VERSION` needs nothing, so every name in its bundle is the
+    // root's own residue (`Pool.js VERSION` is a re-export from Pick.js: no Pool.js name belongs in it). M1 adds
+    // the two rows that use Pool.js's `_err`: Pick.js's `_err` comes back with the class and renames it `_err2`.
+    const PURE = '/* @__PURE__ */ ';
+    const ROOT_MUTANTS = [
+        {
+            id: 'M1', file: 'Pick.js', root: 'r1', what: 'a computed member `[_INSPECT]() {}` back in class BalancerBase',
+            search: 'export class BalancerBase {', replace: 'export class BalancerBase { [_INSPECT]() {}',
+            red: {
+                'Pick.js VERSION': ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+                    '_err', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
+                'Pool.js Pool': ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+                    '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_err2'],
+                'Pool.js liteQueryFetcher': ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT',
+                    '_INSPECT', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_err2'],
+            },
+        },
+        {
+            id: 'M2', file: 'Pick.js', root: 'r1', what: 'the pure annotation dropped on `_scratch(BalancerBase)`',
+            search: PURE + '_scratch(BalancerBase)', replace: '_scratch(BalancerBase)',
+            red: {
+                'Pick.js VERSION': ['STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
+                    '_err', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
+            },
+        },
+        {
+            id: 'M4', file: 'Pool.js', root: 'r2', what: '`_chOf(_ch, false)` back to the bare read `_ch.dispatch`',
+            search: PURE + '_chOf(_ch, false)', replace: '_ch !== null ? _ch.dispatch : null',
+            red: {
+                'Pool.js VERSION': ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chDispatch'],
+            },
+        },
+        {
+            id: 'M5', file: 'Pool.js', root: 'r2', what: '`_chOf(_ch, true)` back to the bare read `_ch.settle`',
+            search: PURE + '_chOf(_ch, true)', replace: '_ch !== null ? _ch.settle : null',
+            red: {
+                'Pool.js VERSION': ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch', '_chSettle'],
+            },
+        },
+        {
+            id: 'M6', file: 'Pool.js', root: 'r2', what: 'the pure annotation dropped on `_channels()`',
+            search: PURE + '_channels()', replace: '_channels()',
+            red: {
+                'Pool.js VERSION': ['POOL_CHANNEL_DISPATCH', 'POOL_CHANNEL_SETTLE', '_channels', '_ch'],
+            },
+        },
+    ];
+    // The temp copy of both files with ONE mutant applied. Count-checked: a search text that does not match the
+    // file exactly once fails the control (never a silent no-op).
+    function mutantDir(mu, name) {
+        const n = SRC_TEXT[mu.file].split(mu.search).length - 1;
+        assert.equal(n, 1, 'c9-' + mu.id + ': the search text must match ' + mu.file + ' exactly once, it matches ' + n + 'x: ' + JSON.stringify(mu.search));
+        const files = Object.assign({}, SRC_TEXT);
+        files[mu.file] = SRC_TEXT[mu.file].replace(mu.search, () => mu.replace);
+        return fixture(name, files, false);
+    }
+
+    test('control (c9-M0): the UNMUTATED temp copy passes every row the root mutants judge (the baseline they mutate)', { skip: INSTALL_SKIP }, () => {
+        const keys = [...new Set(ROOT_MUTANTS.flatMap((mu) => Object.keys(mu.red)))].sort();
+        assert.deepEqual(keys, ['Pick.js VERSION', 'Pool.js Pool', 'Pool.js VERSION', 'Pool.js liteQueryFetcher']);
+        const fx = fixture('fx-c9-M0', SRC_TEXT, false);
+        for (const key of keys) {
+            const row = findRow(key);
+            const probs = shakeProblems({ built: build(namedEntry(join(fx, row.entry), [row.k])), want: wantOf(row) });
+            assert.deepEqual(probs, [], 'c9-M0 ' + key + '\n' + probs.join('\n'));
+        }
+    });
+
+    for (const mu of ROOT_MUTANTS) {
+        const keys = Object.keys(mu.red);
+        test('control (c9-' + mu.id + '): ROOT MUTANT of ' + ROOTS[mu.root].id + ' -- ' + mu.what + ' (' + mu.file + ') -> ' +
+            keys.join(', ') + ' RED with the exact residue', { skip: INSTALL_SKIP }, () => {
+            assert.ok(keys.length > 0, 'c9-' + mu.id + ': a root mutant judges at least one row');
+            const fx = mutantDir(mu, 'fx-c9-' + mu.id);
+            for (const key of keys) {
+                const row = findRow(key);
+                assert.ok(mu.red[key].length > 0, 'c9-' + mu.id + ' ' + key + ': a root mutant pins at least one residue name');
+                const probs = shakeProblems({ built: build(namedEntry(join(fx, row.entry), [row.k])), want: wantOf(row) });
+                assert.deepEqual(probs, mu.red[key].map((n) => 'new residue: unexpected top-level declaration ' + n),
+                    'c9-' + mu.id + ' ' + key + '\n' + probs.join('\n'));
+            }
+        });
+    }
+
+    // M3 is the one ruled site that is NOT a root for this bundler (maintainer ruling 2026-12-08: pinned CLEAN, the
+    // annotation stays in Pick.js): esbuild treats `Symbol.for('<literal>')` as pure by itself, so the annotation on
+    // `_INSPECT` is defensive, not load-bearing. Measured in the same run as the lists above: 0 red bundles of 31.
+    // Judged on the rows M1 judges. The copy is checked to have really lost the annotation (never a silent no-op).
+    const M3 = { id: 'M3', file: 'Pick.js', search: PURE + 'Symbol.for(', replace: 'Symbol.for(' };
+    const M3_ROWS = ['Pick.js VERSION', 'Pool.js Pool', 'Pool.js liteQueryFetcher'];
+    test('control (c9-M3): PINNED CLEAN -- the pure annotation dropped on `Symbol.for(` (Pick.js) leaves ' + M3_ROWS.join(', ') +
+        " clean: esbuild " + ESBUILD_VERSION + " treats Symbol.for('<literal>') as pure, the annotation is defensive, not load-bearing", { skip: INSTALL_SKIP }, () => {
+        assert.ok(M3_ROWS.length > 0, 'c9-M3: the pinned-clean control judges at least one row');
+        const fx = mutantDir(M3, 'fx-c9-M3');
+        const mutated = readFileSync(join(fx, 'Pick.js'), 'utf8');
+        assert.ok(mutated !== SRC_TEXT['Pick.js'] && !mutated.includes(M3.search), 'c9-M3: the temp copy still carries the annotation (the replacement is a no-op)');
+        for (const key of M3_ROWS) {
+            const row = findRow(key);
+            const probs = shakeProblems({ built: build(namedEntry(join(fx, row.entry), [row.k])), want: wantOf(row) });
+            assert.deepEqual(probs, [], 'c9-M3 ' + key + ": RED here = a bundler change made the annotation on Symbol.for('<literal>') " +
+                'load-bearing -> re-pin deliberately and update the docs\n' + probs.join('\n'));
+        }
+    });
+
+    test('control (c9-M1 rename): under M1 the Pool.js bundles declare Pick.js `_err` AND `function _err2(` (the live control of KIND._err2 and of the `_err2` branch of nodeOf)', { skip: INSTALL_SKIP }, () => {
+        const m1 = ROOT_MUTANTS[0];
+        assert.equal(m1.id, 'M1');
+        const fx = mutantDir(m1, 'fx-c9-M1-rename');
+        for (const key of ['Pool.js Pool', 'Pool.js liteQueryFetcher']) {
+            const clean = findRow(key);
+            const built = build(namedEntry(join(fx, 'Pool.js'), [clean.k]));
+            assert.equal(built.text.split('\nfunction _err2(').length - 1, 1, key + ': one `function _err2(`');
+            assert.equal(built.text.split('\nfunction _err(').length - 1, 1, key + ': one `function _err(`');
+            // the same bundle against its frozen-shaped pin: Pool.js `_err` is CLOSURE as `_err2`, Pick.js `_err` is R1 residue
+            const row = { entry: 'Pool.js', k: clean.k, closure: clean.closure.map((n) => (n === '_err' ? '_err2' : n)), r1: m1.red['Pick.js VERSION'], r2: [] };
+            const probs = shakeProblems({ built, want: wantOf(row) });
+            assert.deepEqual(probs, [], key + ' under M1, pinned with `_err2`\n' + probs.join('\n'));
+            assert.equal(nodeOf(row, '_err2'), 'Pool.js#_err');
+            assert.equal(nodeOf(row, '_err'), 'Pick.js#_err');
+            assert.equal(nodeOf(clean, '_err'), 'Pool.js#_err');
+        }
     });
 
     test('control (c10): a CLEAN bundle judged against a RESIDUE pin -> cleaner than pinned (a fix cannot pass silently)', { skip: INSTALL_SKIP }, () => {
         const fx = fixture('fx-c10', { 'Pick.js': "export const VERSION = '1.2.0';\n" }, false);
         const built = build(namedEntry(join(fx, 'Pick.js'), ['VERSION']));
         assert.deepEqual(parseTop(built.text).decls, [{ name: 'VERSION', kind: 'var' }], 'the fixture bundle is clean');
-        const probs = shakeProblems({ built, want: wantOf(findRow('Pick.js VERSION')) });
+        // a literal RESIDUE pin (the frozen build's `Pick.js VERSION` row): no pinned row carries residue to borrow
+        const probs = shakeProblems({ built, want: { k: ['VERSION'], closure: [], r1: R1_BLOCK, r2: [] } });
         assert.deepEqual(probs, R1_BLOCK.map((n) => cleanerMsg(n, 'r1')));
         assert.match(probs[0], /^cleaner than pinned: known residue STAT_FALLBACK_SCANS \(root R1\) is gone from the bundle/);
     });

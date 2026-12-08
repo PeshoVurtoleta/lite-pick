@@ -51,16 +51,34 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   pinned rows, counted on the engine (reads of the caller's `eligible` array), not timed. Two half-idle NQ cells pin
   how often `'random'` falls to a full scan: 30 of 512 (5.859%) and 24 of 512 (4.688%).
 - **Tree-shake test: `test/TreeShake.test.js` (test-only, no shipped file; adds the test-only devDependency `esbuild`
-  ^0.28.2).** 27 export rows (`Pick.js` 21, `Pool.js` 6), each bundled alone with esbuild. FINDING: 11 are CLEAN
-  (`BalancerBase` and the ten balancer classes: the bundle is the export plus its real closure) and 16 are pinned as
-  KNOWN RESIDUE: the `Pick.js` constants, `Prng`, `VERSION` and `CODES`, and four of the six `/pool` exports (`Pool`,
-  `liteQueryFetcher`, `CODES`, `VERSION`) still carry the unused `BalancerBase` block (R1, the computed `[_INSPECT]`
-  member key in `BalancerBase`); `/pool`'s `CODES`, `VERSION`, `POOL_CHANNEL_DISPATCH` and `POOL_CHANNEL_SETTLE` carry
-  the unused channel reads (R2). The engine fix is not in this release yet. A bare import of `Pick.js` or of `Pool.js`
-  bundles to nothing (no declaration or top-level statement kept) and esbuild reports `ignored-bare-import`
-  (`sideEffects: false` is honoured). On the Node 18 no-install CI leg the esbuild-backed rows are named skips.
+  ^0.28.2).** 27 export rows (`Pick.js` 21, `Pool.js` 6), each bundled alone with esbuild 0.28.2; all 27 are CLEAN
+  (the bundle is the export plus its real closure, nothing else). Its controls include root mutants: five that put one
+  residue root back each (the computed `[_INSPECT]` member in `BalancerBase`; the installer call's annotation; each of
+  the two `/pool` channel reads; the `_channels()` annotation) and must come back RED with their exact residue lists,
+  and one that pins a bundler fact: dropping the annotation on `Symbol.for('<literal>')` stays CLEAN on esbuild 0.28.2
+  (that annotation is defensive, not load-bearing there). A bare import of `Pick.js` or of `Pool.js` bundles to
+  nothing (no declaration or top-level statement kept) and esbuild reports `ignored-bare-import` (`sideEffects: false`
+  is honoured). On the Node 18 no-install CI leg the esbuild-backed rows are named skips.
 
 ### Changed
+
+- **Shipped kernel change (Pick.js, Pool.js; soak parity.json re-pinned for both files): every export now tree-shakes
+  to its own closure under esbuild.** Two roots made esbuild keep code no export needs. (1) `BalancerBase` had the
+  `util.inspect` hook as a computed `[Symbol.for('nodejs.util.inspect.custom')]` member; a computed member key made
+  esbuild keep the whole class in every bundle that takes anything from `Pick.js`. The hook is now installed once at
+  module load on `BalancerBase.prototype` by a cold installer (`_scratch`, which also returns the stats scratch slab).
+  (2) `Pool.js` read its two diagnostics-channel constants as bare module-level property reads; they now come from one
+  cold helper (`_chOf`). The installer call, both `_chOf` calls and `_channels()` are marked `/* @__PURE__ */` (the
+  annotation on `Symbol.for('<literal>')` is defensive: dropping it stays clean on esbuild 0.28.2). Result under
+  esbuild 0.28.2: 27 of 27 export rows CLEAN (before: 11 clean, 16 with residue). Esbuild only; other bundlers are
+  untested. Behaviour unchanged: the inspect surface, the diagnostics channels and the seeded pick streams are
+  byte-equal before / after; the zero-GC gates, the torture retention gate and the Pool allocation shares are
+  unchanged; the 16 pinned pick-body bytecode lengths and the 33 TurboFan inline edges are unchanged; of 46 hot-path
+  functions 45 have byte-identical bytecode and one (`NqBalancer#_pickRandom`) differs in a single context-slot
+  operand (same length, same opcodes). Observable differences: `Function.prototype.toString.call(BalancerBase)` is
+  shorter (5883 -> 5416 chars, the hook is no longer in the class text) and the hook function's own source text is 352
+  -> 376 chars (indentation). The hook is still an own, non-enumerable, writable, configurable method of
+  `BalancerBase.prototype` with the same name and length.
 
 - **Docs and test-comment housekeeping (no shipped code change).** The README `VERSION` example no longer hard-codes a
   version (it cannot go stale again). The 2026-10-05 audit's tie-bias finding is quoted exactly and identically at six

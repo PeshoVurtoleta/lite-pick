@@ -62,9 +62,20 @@ function _channels() {
         return null;
     }
 }
-const _ch = _channels();
-const _chDispatch = _ch !== null ? _ch.dispatch : null;
-const _chSettle = _ch !== null ? _ch.settle : null;
+/**
+ * Cold, module load only: one channel of the pair, or null when there is no pair. A named call (and not a
+ * bare property read at module level) so that a bundler can drop the channels of an unused Pool.
+ * @param {{ dispatch: object, settle: object } | null} ch
+ * @param {boolean} settle  true = the settle channel, false = the dispatch channel
+ * @returns {object | null}
+ */
+function _chOf(ch, settle) {
+    if (ch === null) return null;
+    return settle ? ch.settle : ch.dispatch;
+}
+const _ch = /* @__PURE__ */ _channels();
+const _chDispatch = /* @__PURE__ */ _chOf(_ch, false);
+const _chSettle = /* @__PURE__ */ _chOf(_ch, true);
 
 /*
  * ONE reused message object per channel (measured, research 7.2: a fresh object per publish cost 315-458

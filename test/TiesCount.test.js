@@ -87,6 +87,7 @@ const READ_COUNTERS = ['scans', 'steps'];   // the two the engine's own reads gi
 
 // ---- pins: cell/mode -> the exact work over PINS.n picks at seed PINS.seed -------------------------------
 // LITERALS, typed in from a measurement run (2026-12-07, node v26.8.2, Pick.js at 99308c2, sha256 66302491...;
+// re-measured unchanged 2026-12-08 on sha256 226e16aa (unit TS);
 // the counts are integers of the algorithm: they do not depend on the Node version or the host); never computed
 // at test time. That run printed each row from both sources -- steps and scans from the engine's reads, all four
 // counters from the model -- and they agreed on all 32 rows. A row changes only with a deliberate algorithm

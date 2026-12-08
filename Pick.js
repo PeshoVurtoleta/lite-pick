@@ -138,12 +138,8 @@ export const CODES = /* @__PURE__ */ Object.freeze({
     LITE_PICK_FEEDBACK: 'LITE_PICK_FEEDBACK',
 });
 
-/** Every balancer without an attached slab writes here, unconditionally (no branch in the counting sites).
- *  Shared, never read. */
-const _STATS_SCRATCH = new Float64Array(STAT_COUNT);
-
 /** Node's custom-inspect hook, by its registry symbol: no import, and a plain unused key in browsers. */
-const _INSPECT = Symbol.for('nodejs.util.inspect.custom');
+const _INSPECT = /* @__PURE__ */ Symbol.for('nodejs.util.inspect.custom');
 
 /**
  * A coded error (1.1.0, D7): the usual TypeError / RangeError / Error, plus a stable `code` -- error
@@ -334,15 +330,6 @@ export class BalancerBase {
         };
     }
 
-    /** `util.inspect` / `console.log` in Node print describe() under the class name. Browsers ignore it. */
-    [_INSPECT](depth, options, inspect) {
-        const name = this.constructor.name;
-        if (depth < 0) return '[' + name + ']';
-        const d = this.describe();
-        if (typeof inspect !== 'function') return d;
-        return name + ' ' + inspect(d, Object.assign({}, options, { depth: options.depth == null ? null : options.depth - 1 }));
-    }
-
     /**
      * Cold, opt-in (1.1.0, audit H2): recount the cached state from the arrays it caches and THROW (code
      * LITE_PICK_INCONSISTENT) on any mismatch. The usual cause is a direct `eligible[i] = ...` write, which
@@ -410,6 +397,35 @@ export class BalancerBase {
         throw _err(Error, 'LITE_PICK_ABSTRACT', '[lite-pick] BalancerBase.pick() is abstract -- use a strategy (M1+)');
     }
 }
+
+/**
+ * Cold, module load only: the initializer of the scratch slab. It ALSO puts Node's custom-inspect hook on
+ * `C.prototype`: an object-literal METHOD, so it keeps a class method's identity (no own `prototype`, not a
+ * constructor, named by its symbol), installed non-enumerable like a class member. The hook is not IN the class
+ * body because a computed member key makes a bundler keep the whole class even when nothing uses it; it rides
+ * on the slab because every construction reads the slab, so a kept class always keeps this call.
+ * @param {Function} C  BalancerBase
+ * @returns {Float64Array}
+ */
+function _scratch(C) {
+    'use strict';
+    const m = {
+        /** `util.inspect` / `console.log` in Node print describe() under the class name. Browsers ignore it. */
+        [_INSPECT](depth, options, inspect) {
+            const name = this.constructor.name;
+            if (depth < 0) return '[' + name + ']';
+            const d = this.describe();
+            if (typeof inspect !== 'function') return d;
+            return name + ' ' + inspect(d, Object.assign({}, options, { depth: options.depth == null ? null : options.depth - 1 }));
+        },
+    };
+    Object.defineProperty(C.prototype, _INSPECT, { value: m[_INSPECT], writable: true, enumerable: false, configurable: true });
+    return new Float64Array(STAT_COUNT);
+}
+
+/** Every balancer without an attached slab writes here, unconditionally (no branch in the counting sites).
+ *  Shared, never read. */
+const _STATS_SCRATCH = /* @__PURE__ */ _scratch(BalancerBase);
 
 /**
  * RoundRobinBalancer -- the baseline strategy (M1).

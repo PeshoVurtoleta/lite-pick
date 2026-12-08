@@ -493,7 +493,7 @@ npm run fuzz       # seeded invariant fuzzer: state-sync invariants after every 
 npm run verify     # all of the above
 ```
 
-`npm test` also carries the bytecode-size pin (`test/PickBytecode.test.js`) and the TurboFan inline pin (`test/PickInline.test.js`); both pins assert only on node v26.8.2 (the bytecode limit check runs on every Node) and are run by CI job `pins-node26`. It also carries the ties work-count test (`test/TiesCount.test.js`) and the tree-shake test (`test/TreeShake.test.js`). Each balancer class tree-shakes to its own closure under esbuild (gated: `test/TreeShake.test.js`); the constants, `Prng`, `VERSION`, `CODES` and four of the six `/pool` exports still carry the unused base class today.
+`npm test` also carries the bytecode-size pin (`test/PickBytecode.test.js`) and the TurboFan inline pin (`test/PickInline.test.js`); both pins assert only on node v26.8.2 (the bytecode limit check runs on every Node) and are run by CI job `pins-node26`. It also carries the ties work-count test (`test/TiesCount.test.js`) and the tree-shake test (`test/TreeShake.test.js`). Every export of both entry points tree-shakes to its own closure under esbuild (gated: `test/TreeShake.test.js`, 27 export rows).
 
 On demand, not in `verify` (the exact-pinned devDependency `@zakkster/lite-utils`, each script runs `node test/tools/lite-utils-run.mjs <tool>.sh`; `<tool>` is the script name, except `inline-budget-diff` -> `inlining-budget-diff.sh`):
 

@@ -29,9 +29,9 @@
  *        `node --v8-options` (no parse = FAIL). PeakEwmaBalancer#_pickAt is the ONE listed exception: it
  *        must be OVER the limit (the docs say it is not TurboFan-inlinable; a flip must update them).
  * Assertion 2 (BC-3, Node v26.8.2 only): each length equals its literal in TABLE (cut 2026-11-03 on
- *        node v26.8.2, Pick.js sha256 66302491). Growth or shrink = FAIL: re-pin
- *        deliberately. On any other Node it is a VISIBLE skip naming the running version (bytecode is a
- *        V8-version fact); assertion 1 still runs there.
+ *        node v26.8.2, Pick.js sha256 66302491; re-measured unchanged 2026-12-08 on sha256 226e16aa
+ *        (unit TS)). Growth or shrink = FAIL: re-pin deliberately. On any other Node it is a VISIBLE skip
+ *        naming the running version (bytecode is a V8-version fact); assertion 1 still runs there.
  * Platform (BC-5): one child, awaited first, asks this Node to print the bytecode of a function of its own. If it
  *        runs to its marker and prints none, every child-backed test is a VISIBLE skip with that reason
  *        (never a pass); if that child fails, they FAIL.

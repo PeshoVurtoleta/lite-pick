@@ -35,6 +35,7 @@ import { P2cBalancer, ConsistentHashBalancer, PeakEwmaBalancer } from '../Pick.j
 import { Pool, POOL_CHANNEL_DISPATCH, POOL_CHANNEL_SETTLE } from '../Pool.js';
 
 const HAS = typeof process.getBuiltinModule === 'function';
+const NO_GBM = HAS ? false : 'process.getBuiltinModule is absent on ' + process.version + ': Pool.js loads node:diagnostics_channel through it, so the real channels are off';
 const up = (n) => new Uint8Array(n).fill(1);
 
 /** Subscribe both channels, copying each message; returns { events, raw, stop }. */
@@ -71,7 +72,7 @@ test('P1: one dispatch + one settle per successful run (none where getBuiltinMod
     } finally { l.stop(); }
 });
 
-test('P2: failover publishes dispatch/settle per attempt, the failed one with its error', { skip: !HAS }, async () => {
+test('P2: failover publishes dispatch/settle per attempt, the failed one with its error', { skip: NO_GBM }, async () => {
     const inf = new Uint32Array(4), pool = new Pool(new P2cBalancer(4, up(4), inf), inf);
     const boom = new Error('boom');
     const l = listen();
@@ -88,7 +89,7 @@ test('P2: failover publishes dispatch/settle per attempt, the failed one with it
     } finally { l.stop(); }
 });
 
-test('P3: a caller abort mid-flight settles with aborted: true', { skip: !HAS }, async () => {
+test('P3: a caller abort mid-flight settles with aborted: true', { skip: NO_GBM }, async () => {
     const inf = new Uint32Array(4), pool = new Pool(new P2cBalancer(4, up(4), inf), inf);
     const ac = new AbortController();
     const l = listen();
@@ -100,7 +101,7 @@ test('P3: a caller abort mid-flight settles with aborted: true', { skip: !HAS },
     } finally { l.stop(); }
 });
 
-test('P4: one reused message per channel, cleared after publish; a nested run gets a fresh one', { skip: !HAS }, async () => {
+test('P4: one reused message per channel, cleared after publish; a nested run gets a fresh one', { skip: NO_GBM }, async () => {
     const inf = new Uint32Array(4), pool = new Pool(new P2cBalancer(4, up(4), inf), inf);
     const l = listen();
     try {
@@ -133,7 +134,7 @@ test('P4: one reused message per channel, cleared after publish; a nested run ge
     }
 });
 
-test('P5: keyed runs carry the key, latency runs carry now; unsubscribe stops delivery', { skip: !HAS }, async () => {
+test('P5: keyed runs carry the key, latency runs carry now; unsubscribe stops delivery', { skip: NO_GBM }, async () => {
     const chInf = new Uint32Array(8), ch = new Pool(new ConsistentHashBalancer(8, up(8), null, 257), chInf);
     const peInf = new Uint32Array(4), pe = new Pool(new PeakEwmaBalancer(4, up(4), peInf, 1e6), peInf);
     let t = 1000;
@@ -150,7 +151,7 @@ test('P5: keyed runs carry the key, latency runs carry now; unsubscribe stops de
     for (let i = 0; i < 8; i++) assert.equal(chInf[i], 0);
 });
 
-test('P6 (M3): a settle nested ON THE STACK gets a fresh message; the outer settle stays intact', { skip: !HAS }, async () => {
+test('P6 (M3): a settle nested ON THE STACK gets a fresh message; the outer settle stays intact', { skip: NO_GBM }, async () => {
     // Settle-channel analogue of P4, but it must put a SECOND settle on the call stack while the outer one
     // is still publishing -- otherwise `_sDepth` is back to 0 and `_sMsg` is reused with nothing to smear.
     // The inner run's fn therefore throws SYNCHRONOUSLY: `out = await fn(i, signal)` evaluates fn before it
@@ -210,17 +211,20 @@ const PICK_PATH = new URL('../Pick.js', import.meta.url);
  */
 async function loadFresh(src, mode) {
     const tmp = mkdtempSync(join(tmpdir(), 'pick-p7-'));
-    const gbm = [], chan = [], pubs = {};
+    const gbm = [], chan = [], pubs = {}, kinds = {};
     pubs[POOL_CHANNEL_DISPATCH] = 0; pubs[POOL_CHANNEL_SETTLE] = 0;
+    kinds[POOL_CHANNEL_DISPATCH] = []; kinds[POOL_CHANNEL_SETTLE] = [];
     const fake = mode === 'noChannel' ? {} : {
         channel(name) {
             chan.push(name);
             if (mode === 'throwSettle' && name === POOL_CHANNEL_SETTLE) throw new Error('no settle channel');
-            return { hasSubscribers: true, publish() { pubs[name]++; } };
+            // The message object is reused and cleared after publish: record its kind NOW. Only the settle message
+            // carries `ok`; only the dispatch message carries `key`.
+            return { hasSubscribers: true, publish(m) { pubs[name]++; kinds[name].push('ok' in m ? 'settle' : 'dispatch'); } };
         },
     };
     const had = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
-    const obs = { gbm, chan, pubs, importErr: null, mod: null, pick: null };
+    const obs = { gbm, chan, pubs, kinds, importErr: null, mod: null, pick: null };
     try {
         writeFileSync(join(tmp, 'package.json'), '{"type":"module"}');
         writeFileSync(join(tmp, 'Pool.js'), src);
@@ -257,6 +261,8 @@ function verdictP7(o) {
     if (!o.runOk) f.push('run rejected');
     if (o.pubs[POOL_CHANNEL_DISPATCH] !== 1) f.push('dispatch publishes: ' + o.pubs[POOL_CHANNEL_DISPATCH]);
     if (o.pubs[POOL_CHANNEL_SETTLE] !== 1) f.push('settle publishes: ' + o.pubs[POOL_CHANNEL_SETTLE]);
+    for (const k of o.kinds[POOL_CHANNEL_DISPATCH]) if (k !== 'dispatch') f.push('dispatch channel got: ' + k);
+    for (const k of o.kinds[POOL_CHANNEL_SETTLE]) if (k !== 'settle') f.push('settle channel got: ' + k);
     return f;
 }
 
@@ -264,6 +270,7 @@ function verdictP7(o) {
 function verdictP8(o) {
     if (o.importErr !== null) return ['import failed: ' + o.importErr.name];
     const f = [];
+    if (o.gbmLoad !== o.gbm.length || o.chanLoad !== o.chan.length) f.push('calls after load: getBuiltinModule +' + (o.gbm.length - o.gbmLoad) + ', channel +' + (o.chan.length - o.chanLoad));
     if (!o.runOk) f.push('run rejected');
     else if (o.out !== 'v') f.push('run value: ' + String(o.out));
     if (o.pubs[POOL_CHANNEL_DISPATCH] !== 0) f.push('dispatch publishes: ' + o.pubs[POOL_CHANNEL_DISPATCH]);
@@ -329,4 +336,23 @@ test('P7 control mL: channels created lazily on the first run() are caught (name
     const src = mutate(N_CH3, 'let _ch = null;\nlet _chDispatch = null;\nlet _chSettle = null;\n')
         .replace(N_RUN, () => N_RUN + '        if (_ch === null) { _ch = _channels(); _chDispatch = _chOf(_ch, false); _chSettle = _chOf(_ch, true); }\n');
     assert.deepEqual(verdictP7(await loadFresh(src, 'ok')), ['calls after load: getBuiltinModule +1, channel +2']);
+});
+
+// T3 / T4 controls.
+const N_CH_OF = '_chOf(_ch, false);\nconst _chSettle = /* @__PURE__ */ _chOf(_ch, true);';
+test('P8 control mR: channel creation retried on a later run() while the channels are off is caught', async () => {
+    // Channels are still created at load (lets, not consts); run() retries when they are off.
+    assert.equal(POOL_SRC.split(N_RUN).length - 1, 1, 'mR: the run needle matches exactly once');
+    const src = mutate(N_CH3, 'let _ch = /* @__PURE__ */ _channels();\nlet _chDispatch = /* @__PURE__ */ _chOf(_ch, false);\nlet _chSettle = /* @__PURE__ */ _chOf(_ch, true);\n')
+        .replace(N_RUN, () => N_RUN + '        if (_ch === null) { _ch = _channels(); _chDispatch = _chOf(_ch, false); _chSettle = _chOf(_ch, true); }\n');
+    // noChannel: retry calls getBuiltinModule once, finds no channel(), creates none.
+    assert.deepEqual(verdictP8(await loadFresh(src, 'noChannel')), ['calls after load: getBuiltinModule +1, channel +0']);
+    // throwSettle: the retry calls getBuiltinModule once and channel() twice (dispatch, then the throwing settle).
+    assert.deepEqual(verdictP8(await loadFresh(src, 'throwSettle')), ['calls after load: getBuiltinModule +1, channel +2']);
+});
+
+test('P7 control mW: a swapped dispatch / settle pair is caught', async () => {
+    const src = mutate(N_CH_OF, '_chOf(_ch, true);\nconst _chSettle = /* @__PURE__ */ _chOf(_ch, false);');
+    assert.deepEqual(verdictP7(await loadFresh(src, 'ok')),
+        ['dispatch channel got: settle', 'settle channel got: dispatch']);
 });

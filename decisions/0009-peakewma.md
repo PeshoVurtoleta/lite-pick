@@ -216,6 +216,12 @@ P2C-random on `pick`) or separating the marker from the clock; the user chose th
   lanes on a -1.7e15 clock (`pickFrom`, `recordRttFrom`). Timing, darwin / arm64 Node 26.8.2, separate processes,
   min of 7, load ~3.3 (new vs 1.1.1): `pickFrom` 33.9 vs 33.7-33.8 ns (noise); `recordRttFrom` 9.0 vs 8.1-8.8 ns
   (the extra byte store). x64 / Node 22 not measured.
+  > Amended 2026-12-08 (unreleased): that claim is about the GATED lanes. In 1.2.0's `PerfGate.test.mjs` the
+  > plain-argument lanes are labelled REPORT-ONLY (non-gating); the plain `pick(now~1.7e15)` lane is report-only in
+  > `test:perf`, and in `test:perf:noinline` it is now asserted to ALLOCATE (a must-allocate control in
+  > `test/perf/PerfGate.test.mjs`). Readings, scavenges at N / 8N: local Node v26.8.2 darwin arm64, `test:perf`
+  > 0 / 0 and `test:perf:noinline` 3 / 24 (one run each); hosted gates job of 27403a6, Node 22.23.3 ubuntu,
+  > `test:perf` 0 / 0 and `test:perf:noinline` 3 / 25 (one run). See the CHANGELOG [Unreleased] entry.
 
 ## Amendment 2026-12-07: the `_pickAt` body is over TurboFan's inline limit and is measured NOT inlined
 

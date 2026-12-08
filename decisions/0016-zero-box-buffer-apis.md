@@ -49,6 +49,9 @@ report-only CH / BL lanes read 0 on one run and 24 scavenges on the next.
   `recordRttFrom` with fractional samples, CH / BL `pickFrom` with keys >= 2^31, and the 1.0.x isolation
   pattern), and a second run of the whole gate with `--max-inlined-bytecode-size=0`
   (`npm run test:perf:noinline`, in `verify` and CI). On the pre-B6 kernel that run fails 12 lanes.
+  > Amended 2026-12-08 (unreleased): since 27403a6 that second run also carries a must-allocate control on the
+  > plain `PeakEwmaBalancer.pick(now~1.7e15)` lane: it has to allocate there, which shows the call is really not
+  > inlined in that run (CHANGELOG [Unreleased], "Perf gate: a MUST ALLOCATE control").
 - The 1.0.1 "recordRtt in isolation" FINDINGS is closed with an established root cause (a Maglev merge of a
   tagged argument with a double in the 1.0.x blend, removed by B3; research section 6).
 

@@ -325,6 +325,7 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
     not validated (no per-pick type check); today it is a property key, so `0n` / `'0'` alias slot 0, a
     Symbol reads undefined, and an object runs its own toPrimitive / toString (which may throw). A null / undefined `buf`
     is a programming error the engine reports as TypeError. 0 B/op even with V8 inlining OFF (gated: `npm run test:perf:noinline`).
+    That run also carries a must-allocate control: plain `pick(now)` must allocate there, which shows the call is really not inlined in that run.
   - `recordRttFrom(i, buf, j)` -> void (1.1.0, ZERO-BOX). `sampleNs = buf[j]`, `now = buf[j + 1]` (recordRtt's
     argument order) read INSIDE a caller-owned `Float64Array`. Same semantics / errors as recordRtt, plus
     RangeError `LITE_PICK_ARRAY` unless `buf` is a Float64Array with slots j and j + 1 (a non-number j,
@@ -558,6 +559,9 @@ duck-typed and imports NOTHING from lite-query.
 - `npm run test:perf` -- `node --expose-gc --min-semi-space-size=1 --max-semi-space-size=1 --test
   test/perf/PerfGate.test.mjs`: lite-perf-gate `zgcSuite` -- proves `pick()` ALLOCATES 0 B/op by
   scavenge counting at a pinned 1 MB semi-space + a `mustFail` teeth-check.
+- `npm run test:perf:noinline` -- `node --expose-gc --min-semi-space-size=1 --max-semi-space-size=1
+  --max-inlined-bytecode-size=0 --test test/perf/PerfGate.test.mjs`: the same gate with V8 inlining off -- every gated
+  lane still 0 B/op, plus the must-allocate control.
 - `npm run witness`   -- pick throughput flatness across a pool-size sweep.
 - `npm run balance`   -- peak-to-average load vs the strategy ceiling + random foil (the anchor).
 - `npm run fuzz`      -- the seeded invariant fuzzer (the state-machine attack): strict-mode

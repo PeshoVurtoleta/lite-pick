@@ -42,6 +42,7 @@ import {
     PeakEwmaBalancer, ConsistentHashBalancer, BoundedLoadBalancer, WeightedRandomBalancer,
     STAT_FALLBACK_SCANS, STAT_REBUILDS, STAT_DISPLACED, STAT_COUNT, PICK_NONE,
 } from '../Pick.js';
+import * as PickNS from '../Pick.js';
 import { Pool, liteQueryFetcher } from '../Pool.js';
 
 const up = (n) => new Uint8Array(n).fill(1);
@@ -62,6 +63,37 @@ function all(n) {
         ['WeightedRandom', new WeightedRandomBalancer(n, up(n), u32(n, 2))],
     ];
 }
+
+/** PURE: roster completeness. Failure strings, [] = pass. `roster` is all()'s [name, instance] list. */
+function rosterFailures(ns, Base, roster) {
+    const f = [], ctors = roster.map(([, b]) => b.constructor);
+    const exported = [];
+    for (const k of Object.keys(ns)) {
+        const v = ns[k];
+        if (typeof v !== 'function' || v === Base || !Base.prototype.isPrototypeOf(v.prototype)) continue;
+        exported.push(v);
+        if (!ctors.includes(v)) f.push('not in all(): ' + v.name);
+    }
+    for (const c of ctors) if (!exported.includes(c)) f.push('all() has a class the module does not export: ' + c.name);
+    return f;
+}
+
+test('D0: every exported BalancerBase subclass is in all() (and nothing else is)', () => {
+    const roster = all(2);
+    assert.equal(roster.length, 10, 'ten strategies');
+    assert.deepEqual(rosterFailures(PickNS, BalancerBase, roster), []);
+});
+
+test('D0 control mX: an 11th exported subclass that all() lacks is named', () => {
+    class Extra extends BalancerBase {} // only DEFINED, never constructed
+    assert.deepEqual(rosterFailures({ ...PickNS, Extra }, BalancerBase, all(2)), ['not in all(): Extra']);
+    // A roster missing one entry names that class (RoundRobin dropped).
+    assert.deepEqual(rosterFailures(PickNS, BalancerBase, all(2).slice(1)), ['not in all(): RoundRobinBalancer']);
+    // The reverse direction: all() holds a class the namespace does not export.
+    const { RoundRobinBalancer: _drop, ...rest } = PickNS;
+    assert.deepEqual(rosterFailures(rest, BalancerBase, all(2)),
+        ['all() has a class the module does not export: RoundRobinBalancer']);
+});
 
 function code(fn, Cls, c) {
     assert.throws(fn, (e) => e instanceof Cls && e.code === c, 'expected ' + Cls.name + ' ' + c);
@@ -374,7 +406,7 @@ test('D4: the hook is strict in esbuild esm / cjs / iife bundles, minify off and
     }
 });
 
-test('D4 control mU: a bundle with NO hook is a named failure, never a vacuous pass', () => {
+test('D4 control mU: the strictness verdict on a missing hook (undefined) is a named failure, never a vacuous pass', () => {
     assert.deepEqual(strictFailures(undefined), ['strict: the hook is not a function (typeof undefined)']);
 });
 

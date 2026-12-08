@@ -97,7 +97,7 @@ const DOC_CEIL = SHARES['v22.23.3'].attempt0 + SLACK;
 
 function ceilOf(kind) { return SHARES[VER][kind] + SLACK; }
 
-// ---- fail-closed semi-space pin check (PerfGate.test.mjs:44-59) -----------
+// ---- fail-closed semi-space pin check (as in PerfGate.test.mjs) -----------
 function semiSpaceMB(flag) {
     const av = process.execArgv;
     for (let i = 0; i < av.length; i++) {

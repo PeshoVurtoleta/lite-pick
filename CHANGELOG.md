@@ -74,10 +74,40 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   `diagnostics_channel` behind a stubbed `process.getBuiltinModule`: P7 pins that loading `Pool.js` makes one
   `getBuiltinModule` call and two `channel()` calls (dispatch, then settle) and that a run publishes one dispatch and
   one settle on exactly that pair; P8 pins all-or-nothing (`channel()` throwing on the settle name, or a module
-  without `channel()`, leaves both channels off while the import and `run()` still resolve). Four must-fail controls
+  without `channel()`, leaves both channels off while the import and `run()` still resolve). Six must-fail controls
   on mutated copies of `Pool.js`: mD (doubled builtin call) names the `getBuiltinModule` count; mT (per-channel
   try/catch) names the dispatch publish count; mC (the `_chOf` null guard removed) names the failed import; mL
-  (channels created lazily on the first `run()`) names the calls after load. They run on every lane, with no skip.
+  (channels created lazily on the first `run()`) names the calls after load; mR (creation retried on a later `run()`
+  while the channels are off) names the calls after load in both P8 modes; mW (a swapped dispatch / settle pair) names
+  the wrong message kind on each channel. They run on every lane, with no skip.
+- **Perf gate: a MUST ALLOCATE control in the no-inline run (test-only, no shipped file).**
+  `test/perf/PerfGate.test.mjs` gains one test, `perf-gate MUST ALLOCATE (noinline run only)`, on the report lane's
+  own scenario (plain `PeakEwmaBalancer.pick(now~1.7e15)`, a realistic large-double clock,
+  `measure(sc, { N: 200000, k: 8 })`). It asserts `minorHi >= 6 && minorHi >= 2 * minorLo` (scavenges at 8N at
+  least 6 and at least twice the count at N, the positive-control rule of `@zakkster/lite-perf-gate`): a plain
+  `pick(now)` that is not inlined boxes its large-double argument (one HeapNumber per op), so the control shows the
+  call is really not inlined in that run. `npm run test:perf` reports it as a named skip (48 tests: 47 pass + 1
+  skipped); `npm run test:perf:noinline` runs it (48 of 48 pass). Under that npm script (detected through
+  `npm_lifecycle_event`, tested with npm) it does not skip: if `process.execArgv` lacks exactly
+  `--max-inlined-bytecode-size=0` it fails on its first assert. No V8 flag was added to a script; `package.json` is
+  unchanged. Readings (allocation counts, untimed): local, Node v26.8.2 npm 11.19.1 darwin arm64, a private copy of
+  877f360 plus the file, `npm run test:perf:noinline` 48 / 48 with the control at scavenges `N: 3  8N: 24` and the
+  plain lane at `N: 0  8N: 0` in `npm run test:perf` (one run each); the hosted gates job of 27403a6 (Node 22.23.3,
+  ubuntu, one run) shows `test:perf` 48 tests / 47 pass / 1 skipped and `test:perf:noinline` 48 / 48 with the control
+  at `N: 3  8N: 25`. Revert checks (local, Node v26.8.2 darwin arm64) ran on two versions of the test. On a DRAFT
+  (sha256 eb1a1ed2, never landed: same lane, floor, scaling and final assert, but no `NOINLINE_SCRIPT` and no first
+  assert): the control forced on in a run without the flag (4 runs), pointed at the `pickFrom` lane in a run with the
+  flag (2 runs), or fed `{}`, or an N reading of `NaN` or `undefined` beside 8N: 24 (1 run each), failed every time.
+  With the `2 *` clause dropped it failed when forced on in a run without the flag (0 and 0, which the floor alone
+  fails) and stayed green in a run with the flag (3 and 24), 1 run each. Two more mutants stayed green on the draft,
+  1 run each: the control forced to skip, and the floor set to 0 with the control forced on in a run without the
+  flag, where it reads 0 and 0. On the LANDED test (27403a6, sha256 5dc22f4c) one check ran, 1 run: with the flag
+  removed from the script in a copy the control failed on its first assert; on the draft that check was a green skip,
+  which is what the npm-script check fixes. The mutants were not re-run on the landed test. Adding
+  `--no-turbo-inlining --no-maglev-inlining` to the run was probed and dropped (local, Node v26.8.2, 877f360 before
+  the control): in two runs with both added, the four report lanes read `3/24`, `7/49`, `3/24`, `3/24`, the same as
+  in the one run with `--max-inlined-bytecode-size=0` alone, so they added nothing there; Node 18.20.8 rejects
+  `--no-maglev-inlining` as a bad option.
 
 ### Changed
 

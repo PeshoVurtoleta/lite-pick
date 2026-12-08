@@ -381,3 +381,28 @@ blueprint. Turns RESEARCH.md's strategy roster into one pipeline session each, s
 and benchmark suite as dedicated sessions. Name SETTLED: LitePick (@zakkster/lite-pick).
 Ownership forks SETTLED: decisions/0001-selection-kernel-boundary.md. Still open before M0:
 the M5 lite-query adapter home (lite-pick/adapters vs the LiteQuery repo).*
+
+## LiteBisect adoption lead (note added 2026-11-12 from the LiteBisect orchestrator; a LEAD, not a plan)
+
+`@zakkster/lite-bisect` (../LiteBisect) ships per-type sorted-array search kernels for Float64Array,
+Float32Array, Uint32Array, Uint16Array and Int32Array, each called as `(a, lo, hi, x)` on a sub-range:
+lowerBound / upperBound in a branchless and a branchy form, lowerBoundHint (gallops from the previous
+answer; coherent query streams only), segment (upper - 1), nearest (tie -> lower index), and cold
+assertRange / assertSorted. Status: 1.0.0 NOT released yet (its P3: the STATISTICAL A/B and a week of
+green nightly CI come first). Inventory and plan: ../LiteBisect/ROADMAP.md sections 2 and 8 (P2 adoption).
+
+Checked 2026-11-12 (Pick.js, Pool.js): no sorted-array search today.
+- The weighted path is an alias table (O(1)). `_sparsePick` (the cold degenerate-sparsity fallback, called
+  at Pick.js:2411) is a linear walk over weights.
+- A bisect would fit only if a cumulative-weight (CDF) array were added: upperBound over a nondecreasing
+  Float64Array (inverse-CDF sampling). Not worth it on a cold path; reopen if an inverse-CDF sampling
+  path is designed.
+
+Rules if this is ever picked up:
+- Adoption is this package's own reviewed change, with its own A/B that times the consumer, not the
+  search alone (LiteBisect LEDGER law 1). Start only after lite-bisect 1.0 is on npm.
+- Suite law: zero runtime deps. Using lite-bisect at runtime needs a maintainer decision first
+  (peerDependency, or a copied kernel pinned by sha); ask before adding it.
+- A site whose result feeds a write (splice / copyWithin) stays branchy unless measured: LiteBisect's
+  P3 A/B read branchless SLOWER there (PRELIMINARY: one Apple M4 Pro, claims review pending).
+- LiteBisect's speed evidence covers n <= 65,536 Float64 (powers of two); larger arrays are unmeasured.

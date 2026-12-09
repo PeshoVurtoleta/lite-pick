@@ -51,6 +51,7 @@
     "test:perf:noinline": "node --expose-gc --min-semi-space-size=1 --max-semi-space-size=1 --max-inlined-bytecode-size=0 --test test/perf/PerfGate.test.mjs",
     "test:perf:pool": "node --expose-gc --min-semi-space-size=1 --max-semi-space-size=1 --test test/perf/PoolCost.test.mjs",
     "bench:pool": "node benchmark/PoolCost.mjs",
+    "bench:ties": "node benchmark/TiesCost.mjs",
     "bench": "node benchmark/Matrix.mjs",
     "bench:gc": "node --expose-gc benchmark/GcBlastRadius.mjs",
     "bench:fairness": "node benchmark/Fairness.mjs",

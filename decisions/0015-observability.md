@@ -105,7 +105,7 @@ attempt, ok, error, aborted }`, once per attempt, from `Pool.run` only (never th
   configurable: true })`; the function is a method of an object literal inside a function-level `'use strict'`.
   Fork 5's channels were bare module-level property reads on the pair (`_ch.dispatch` / `_ch.settle`); they now come
   from one cold helper, `_chOf(ch, settle)`, with a null guard (no pair -> both null). Sources: `Pick.js` :141-142
-  and :401-428; `Pool.js` :50-78.
+  and :401-428; `Pool.js` :48-78.
 - **What a `/* @__PURE__ */` annotation promises.** The annotated CALL has no side effect the bundler must keep when
   its result is unused. It is the author's promise, not checked by the bundler, and it becomes FALSE if the callee
   ever gains a side effect something else relies on. One case is deliberate: `_scratch` DOES have a side effect (it
@@ -137,10 +137,10 @@ attempt, ok, error, aborted }`, once per attempt, from `Pool.run` only (never th
   (`test/TreeShake.test.js` :8); D4's strictness cells run minify off and on. On the Node 18 no-install CI leg the
   esbuild-backed rows are named skips (every TreeShake bundle row; Observability D4 and its control mS), so a
   bundling regression and a lost `'use strict'` are seen only on the installed legs. Still running there:
-  Observability D3 and controls mE / mF / mU; PoolChannels P7 / P8 and controls mD / mT / mC / mL (they use a fake
-  `diagnostics_channel` behind a stubbed `process.getBuiltinModule`, so they need neither esbuild nor a real channel).
-  P7 snapshots its call counts at the end of the import, so channels created later (on a first run) are red
-  (control mL). Counts from this cycle's untimed runs (877f360 + the three test files; Node v26.8.2 (installed) and Node
-  v18.20.8 (no-install)): Observability 15 tests (Node 26: 15 pass; Node 18 no-install:
-  13 pass + 2 skipped), PoolChannels 15 (15 pass; 10 pass + 5 skipped), TreeShake 65 (65 pass; 10 pass + 55
-  skipped).
+  Observability D0 and D3 and controls mX / mE / mF / mU; PoolChannels P7 / P8 and controls mD / mT / mC / mL /
+  mR / mW (they use a fake `diagnostics_channel` behind a stubbed `process.getBuiltinModule`, so they need
+  neither esbuild nor a real channel). P7 snapshots its call counts at the end of the import, so channels
+  created later (on a first run) are red (control mL). Counts from this cycle's untimed runs (HEAD b5f3629, the
+  test files of ad3b383; tests / pass / skipped per file): on Node v26.8.2 (node_modules installed)
+  Observability 17 / 17 / 0, PoolChannels 17 / 17 / 0, TreeShake 65 / 65 / 0; on Node v18.20.8 (no
+  node_modules) Observability 17 / 15 / 2, PoolChannels 17 / 12 / 5, TreeShake 65 / 10 / 55.

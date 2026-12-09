@@ -261,6 +261,42 @@ The zero-GC proof is TWO complementary tools, kept separate exactly as lite-o1 d
 - **Release:** `/release <semver>` -- version-site sync (four places: package.json, package-lock.json, Pick.js VERSION, llms.txt stamp), changelog, prepublish
   gate; card sync after. User commits/publishes.
 
+### LiteUtils V8 tools -- SETTLED (unit LU, 2026-12-06; exact-pinned devDependency @zakkster/lite-utils 1.4.2)
+
+Repo-only V8 tooling; nothing here ships (`files[]` does not list `test/`). The ids are cited by
+`test/LiteUtils.test.js`, `test/LiteUtilsTools.test.js` and the two files under `test/tools/`.
+
+- **LU-1 pin.** `devDependencies` holds `"@zakkster/lite-utils": "1.4.2"` (exact, no range);
+  `dependencies` stays empty (zero-deps law). The installed copy must be exactly 1.4.2.
+- **LU-2 resolver.** `test/tools/lite-utils.mjs` (`LITE_UTILS_VERSION = '1.4.2'`) reads only
+  `<root>/node_modules/@zakkster/lite-utils`: no module resolution, no walk-up; the package name and the
+  exact version are checked, and a failed lookup is `{ ok: false, why }`, never a throw.
+- **LU-3 runner.** `test/tools/lite-utils-run.mjs FILE [ARGS...]` runs `bash <script>` as its own process
+  group and fails closed (exit 2, `VERDICT NO-VERDICT`). Wired: inlining-budget-diff.sh,
+  bytecode-budget.sh, deopt-diff.sh, shape-diff.sh, code-size-diff.sh, import-audit.sh. Refused with exit
+  2 and a named reason: ic-diff.sh (deferred to its own unit; it is the check for the mixed tie-mode
+  warning), allocation-diff.sh and alloc-per-op.mjs (declined: PerfGate / PoolCost / torture already gate
+  allocation).
+- **LU-4 scripts.** Six npm scripts, each `node test/tools/lite-utils-run.mjs <file>`:
+  `inline-budget-diff`, `bytecode-budget`, `deopt-diff`, `shape-diff`, `code-size-diff`, `import-audit`.
+  None for alloc-per-op. They are not part of `verify`.
+- **LU-5 tests.** Both files are in the explicit `npm test` list. `test/LiteUtils.test.js` pins the 1.4.2
+  pin, the installed version, no runtime deps, no vendored copy under `test/` or `benchmark/`, the
+  resolver and wrapper rows, and deopt-diff.sh (sha256 + line count + self-test CHECKS literals).
+  `test/LiteUtilsTools.test.js` pins the other five scripts the same way, each pin with teeth (a flipped
+  byte and an appended newline both miss it). It also runs import-audit.sh live on `Pick.js` and on
+  `Pool.js` (backing `sideEffects: false`): exit 0 `VERDICT CLEAN`; must-fail controls (a side-effect
+  fixture, and a one-appended-global mutant of each main file) exit 1 `VERDICT DIRTY`. The literals are
+  typed in from the installed copy, never computed.
+- **LU-6 skips (all visible, never a pass).** win32: every row that spawns bash. Node < 22 (lite-utils
+  `engines`): every row that spawns a real script or reads `node_modules/@zakkster/lite-utils` (the Node
+  18 CI leg has no install). The live import-audit rows and their must-fail controls: only on Node 24 /
+  26 / 27 (`importAuditNodeSkip`); the import-audit.sh pin and `--self-test` rows follow the Node < 22
+  rule. Stub-tree rows run on every POSIX node.
+- **LU-7 scope.** The unit (13c5bf1) touched only `package.json` (the pin, the six scripts, the two
+  `npm test` entries), `package-lock.json` (the lite-utils entries), the two `test/tools/` files, the
+  two tests and the fixture `test/fixtures/import-audit/side-effect.mjs`.
+
 ---
 
 ## 4. Post-1.0 queue (drafted, greenlit one at a time, like every strategy before)

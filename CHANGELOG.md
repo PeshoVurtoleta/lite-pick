@@ -140,6 +140,15 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   bimodal-L6 story) moved to an ADR 0007 amendment: comment-only, code byte-identical. The live "three-place" version-sync mentions
   (llms.txt, ROADMAP) now say four places (package.json, package-lock.json, Pick.js VERSION, llms.txt stamp).
 
+- **Docs: the opt-in `ties: 'random'` cost is now measured (no shipped code change).** README, GUIDE, RECIPES,
+  llms.txt and ADR 0006 (amendment 2026-12-10) now carry: measured 2026-12-08, cap 64, ns/pick 'random' vs the
+  default 'rotate', median of 10 rounds as computed by the harness at f5f6e11b (build Pick.js 226e16aa, PINNED):
+  LeastConn ~1.1-2.8x, SED ~1.2-2.1x, NQ 1.24x all-busy, about equal all-idle, up to ~9.3x when only some nodes are
+  idle (a large ratio on a small base: 'rotate' finds an idle node in a few ns there). One host (Apple M4 Pro x 12,
+  Node v26.8.2), not a law. The 1.2.0 entry's figures had no recorded run; that entry stays as the past record. Full
+  table, cell definitions, provenance and the old -> new mapping: research/1.2.0-phase2-ties-failover.md section 8.
+  The harness: `npm run bench:ties` (benchmark/TiesCost.mjs; repo only, not shipped; REPORTED tier, gates nothing).
+
 ## [1.2.0] - 2026-10-11
 
 Shipped kernel changes (Pick.js, Pool.js, Pick.d.ts, Pool.d.ts; soak parity.json hashes re-pinned; StreamParity unchanged).

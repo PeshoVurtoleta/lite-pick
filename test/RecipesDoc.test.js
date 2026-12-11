@@ -156,3 +156,31 @@ test('D-lit (1.2.0 phase 2): tie-bias and failover notes carry the corrected / F
     const llms = readFileSync(join(ROOT, 'llms.txt'), 'utf8');
     assert.ok(llms.includes('weightOf(i)') && llms.includes('TieOptions'), 'llms.txt documents weightOf and TieOptions');
 });
+
+test('D-lit (B2-docs, 2026-12-10): the measured ties cost is one value at all six sites; the old all-idle pair is gone', () => {
+    // CHANGELOG.md is not a site: its [1.2.0] entry keeps the old numbers as the past record.
+    const SITES = ['README.md', 'llms.txt', 'GUIDE.md', 'RECIPES.md',
+        'decisions/0006-leastconn-family.md', 'research/1.2.0-phase2-ties-failover.md'];
+    const pairs = [];
+    const values = new Set();
+    const unmatched = [];
+    const stale = [];
+    for (const f of SITES) {
+        const norm = readFileSync(join(ROOT, f), 'utf8')
+            .replace(/\s*\n\s*(?:>\s*)?/g, ' ')
+            .replace(/[ \t]+/g, ' ');
+        const re = /NQ (\d\.\d{1,2})x all-busy/g;
+        let n = 0;
+        for (let m = re.exec(norm); m !== null; m = re.exec(norm)) {
+            n++;
+            pairs.push(f + ':' + m[1]);
+            values.add(m[1]);
+        }
+        if (n === 0) unmatched.push(f);
+        if (norm.includes('5.7 ns all-idle')) stale.push(f);
+    }
+    assert.deepEqual(unmatched, [], 'site(s) with no "NQ <v>x all-busy" match: ' + unmatched.join(', '));
+    assert.ok(values.size === 1 && values.has('1.24'),
+        'the measured ties cost must be the one value 1.24 at every site; got ' + pairs.join(', '));
+    assert.deepEqual(stale, [], 'site(s) still carrying the old pair "5.7 ns all-idle": ' + stale.join(', '));
+});

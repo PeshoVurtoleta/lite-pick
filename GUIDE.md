@@ -74,7 +74,10 @@ Is routing decided by a KEY (same key -> same backend, for cache/session affinit
 > NQ and LeastConn skew about 1% relative (0.16-0.18 pp). The bias follows position and vanishes for
 > interleaved layouts. (The 2026-10-05 audit's "Rotating ties leave a positional bias in NQ. ... LeastConn and SED are fair." was wrong about LeastConn and SED.) Use `ties: 'random'` when exact tie
 > fairness matters: `new SedBalancer(cap, el, inflight, weights, { ties: 'random', seed })` picks uniformly (up to the 2^-32 draw grid; max abs error ~5e-10 at k = 128)
-> among tied minima (opt-in; costs LeastConn 1.3-2.3x, SED 1.3-1.8x, NQ 1.26x all-busy, ~5.7 ns all-idle (vs 2.1), up to 5.5x half-busy (ns/pick vs the default, cap 64)).
+> among tied minima (opt-in; it costs time -- measured 2026-12-08, cap 64, `'random'` vs the default `'rotate'`,
+> median of 10 rounds: LeastConn ~1.1-2.8x, SED ~1.2-2.1x, NQ 1.24x all-busy, about equal all-idle, up to ~9.3x when
+> only some nodes are idle -- a large ratio on a small base, since `'rotate'` finds an idle node in a few ns there;
+> one host, not a law; [research section 8](./research/1.2.0-phase2-ties-failover.md#8-opt-in-cost-measured-2026-12-08)).
 
 ## SmoothWRR vs WeightedRandom -- the weighted fork, made explicit
 

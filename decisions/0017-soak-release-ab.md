@@ -142,3 +142,23 @@ no ab-accept.json entry. The decision rule, K and the windows were not moved.
 Same release, test-only (not a soak change): the PoolCost L9 gate (both diagnostics channels subscribed vs L3) became
 one-sided, `L9 <= L3 + Q` with Q = one scavenge quantum (~0.75 B/run), after the exact equality flaked on CI run
 38110241059 (attempt 1): L9 1092 vs L3 1092.8 B/run, one quantum cheaper. See CHANGELOG [1.2.0].
+
+## Amendment 3 (2026-12-11): 1.2.1 release gate -- PASS, recorded after publish
+
+soak-ab run 48692969804 (workflow_dispatch, mode = release, ubuntu-latest, Node 22.23.3), commit aab0ae4 (the
+1.2.1 release commit itself, tag v1.2.1; Pick.js sha256 c013dd2b7a38), K = 16, published 1.2.0 vs the 1.2.1
+candidate: **PASS 20/20**, 16/16 valid rounds, 10 lanes x {dense, sparse} (T = 0.05, R = 0.15, alpha = 0.05,
+Holm over 20). The job ran 01:47:44Z -> 02:02:03Z (14 min 19 s).
+
+Worst upper bounds: P2C dense sU +0.0443 (s +0.0084, cvA/B 4.04% / 6.41%) and NQ sparse sU +0.0436
+(s -0.0005, cvA/B 3.47% / 6.42%); both point estimates sit near 0, so the width is the noise. Every other lane:
+sU <= +0.0192 (ConsistentHash dense). Over all 20 comparisons s is in [-0.0136, +0.0084]; two intervals lie
+wholly below 0 (BoundedLoad sparse s -0.0136, sU -0.0014; SmoothWRR dense s -0.0053, sU -0.0014). 1.2.1's
+shipped change is the cold-path tree-shake fix (CHANGELOG [1.2.1] Changed), so these are recorded as measured,
+with no speed-up claim. SmoothWRR stays the noisiest lane (cvA/B 8.38% / 7.03% dense, 8.81% / 7.10% sparse),
+inside the 6-10% range Amendment 1 sized K = 16 for. Nothing near T; no ab-accept.json entry. The decision
+rule, K and the windows were not moved.
+
+Order: this verdict did not gate the publish. The run was dispatched at 01:47:18Z; the registry lists 1.2.1 as
+published at 01:50:03Z, and the v1.2.1 tag was pushed before the run finished at 02:02:03Z. Like 1.1.1's
+(Amendment 1), this is a post-publish record of a PASS; a FAIL would have needed a follow-up release.

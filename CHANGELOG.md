@@ -10,8 +10,13 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
 
 Shipped code change: Pick.js and Pool.js, the tree-shake fix under Changed (soak parity.json re-pinned).
 No API change, no breaking change, no documented behaviour change. Everything under Added is test-only
-(no shipped file); the other Changed entries are docs. The release gate (decisions/0017, hosted soak-ab,
-release mode, published 1.2.0 vs this candidate) runs on the release commit.
+(no shipped file); the other Changed entries are docs.
+
+**Release gate (decisions/0017 Amendment 3):** soak-ab run 48692969804, commit aab0ae4 (the release commit),
+release mode, published 1.2.0 vs 1.2.1, K = 16, 16/16 valid rounds: **PASS 20/20** (T = 0.05, R = 0.15,
+alpha = 0.05). Worst upper bounds P2C dense sU +0.0443 (s +0.0084) and NQ sparse sU +0.0436 (s -0.0005); every
+other lane sU <= +0.0192. No lane near T. Recorded after publish: the verdict landed about 12 minutes after
+1.2.1 reached the registry, so it did not gate the publish.
 
 ### Added
 

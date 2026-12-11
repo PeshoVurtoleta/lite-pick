@@ -6,6 +6,13 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-11
+
+Shipped code change: Pick.js and Pool.js, the tree-shake fix under Changed (soak parity.json re-pinned).
+No API change, no breaking change, no documented behaviour change. Everything under Added is test-only
+(no shipped file); the other Changed entries are docs. The release gate (decisions/0017, hosted soak-ab,
+release mode, published 1.2.0 vs this candidate) runs on the release commit.
+
 ### Added
 
 - **PoolCost L9 gate: committed must-fail tests (test-only, no shipped file).** The gate's pure helpers (the scavenge

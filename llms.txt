@@ -1,6 +1,6 @@
 # @zakkster/lite-pick
 
-Version: 1.2.0
+Version: 1.2.1
 License: MIT (c) Zahary Shinikchiev <shinikchiev@yahoo.com>
 Runtime dependencies: none. ESM only. ASCII-only source. sideEffects: false.
 Node: >= 18.

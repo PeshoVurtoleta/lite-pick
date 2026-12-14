@@ -6,6 +6,50 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
 
 ## [Unreleased]
 
+Found by the 2026-12-11 audit, except the `clock()` item, which was found while fixing the others. Pick.js and
+Pool.js change; the exact rules are written into README, llms.txt, RECIPES and ADRs 0004 / 0007 / 0015.
+
+### Fixed
+
+- **Eligibility byte 2..255.** Any non-zero byte counts as up (the constructor accepts 2..255); `setEligible` writes
+  only 0 or 1, and marking up a node whose byte is already 2..255 no longer adds it to `live` twice.
+  `assertConsistent` still rejects a byte above 1.
+- **SmoothWRR total at or above 2^53.** The eligible-weight total is exact below 2^53; at or above it, it is the
+  ascending Float64 sum, recounted in O(cap) per `setWeight` / `setEligible` change. It used to be a running sum,
+  which drifted there and stayed wrong after the total came back down: a pool with one live node could return
+  `PICK_NONE`.
+- **`STAT_DISPLACED` on BoundedLoad.** A keyed pick counts as displaced only when it did not return its home slot's
+  backend: home down, or (BoundedLoad) home over cap with an eligible under-cap backend in the probe window. An
+  over-cap home returned anyway, because no eligible backend in the window is under cap, is no longer counted. Who can
+  notice: `displaced` reads LOWER on BoundedLoad pools that run at their cap.
+- **Weights and seeds.** A non-number weight throws RangeError `LITE_PICK_WEIGHT` and is never coerced. A positional
+  `seed` is coerced `>>> 0`; one that cannot be coerced (BigInt, Symbol) throws RangeError `LITE_PICK_OPTION`. In both
+  places a BigInt or a Symbol used to throw an uncoded `TypeError`. A bad `ties` / `seed` option that is an object or
+  a function is named by its type; no user `toString` runs.
+- **`tieCursor`.** `describe().tieCursor` is the next scan's start, in [0, capacity); -1 under `ties: 'random'`.
+  It could read `capacity` before.
+- **`tries`.** `tries` (default 1) is the maximum number of distinct-endpoint attempts: `Infinity` or any value
+  above 2^31 - 1 means every endpoint (before, `Infinity` made ONE attempt and a finite value above 2^31 - 1
+  wrapped through `| 0`: 2^32 + 2 made 2). NaN, 0 and negative count as 1; a fraction is truncated (anything below 1
+  counts as 1). A negative value below -2^31 could wrap to a positive count before. A BigInt `tries` still throws the
+  engine's uncoded `TypeError`, as before. Rejecting NaN / 0 / negative / fractional `tries`
+  is a 2.0 candidate (ROADMAP): rejecting more input breaks callers in a minor.
+- **`clock()` returning an object or function.** Before dispatch it always fails the run with `LITE_PICK_CLOCK_INVALID`;
+  at settle that coded error is the `.cause` of `LITE_PICK_FEEDBACK` (fn succeeded) or the `liteFeedbackError` on fn's
+  error (fn failed). No user `toString` runs.
+
+### Changed
+
+- **`new Pool()` rejects a balancer whose `capacity` is not an integer >= 1.** RangeError `LITE_PICK_ARGUMENT`.
+  Capacity 0 used to construct and then reject a run with `LITE_PICK_NONE` when pick() returned `PICK_NONE`.
+
+### Tests
+
+- New `test/ContractFixes.test.js` (162 tests, in `npm test`): 106 fail on the 1.2.1 build and 56 pass there (the
+  kept-behaviour rows, named `K-`). The BoundedLoad `_pickSlot` bytecode-length pin in `test/PickBytecode.test.js`
+  moves 275 -> 306 (limit 460, Node v26.8.2). Pool attempt-0 allocation is unchanged (850.1 B/run over the L1 lane,
+  ceiling 858.1, v26.8.2).
+
 ## [1.2.1] - 2026-12-11
 
 Shipped code change: Pick.js and Pool.js, the tree-shake fix under Changed (soak parity.json re-pinned).

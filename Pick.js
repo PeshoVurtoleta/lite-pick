@@ -110,7 +110,8 @@ export const STAT_FALLBACK_SCANS = 0;
  *  `rebuild()` always builds. */
 export const STAT_REBUILDS = 1;
 /** ConsistentHash / BoundedLoad: a keyed pick that did NOT return its home slot's backend (home down, or --
- *  BoundedLoad -- over cap). The affinity-loss signal. */
+ *  BoundedLoad -- over cap with an under-cap backend in the probe window). An over-cap home returned anyway,
+ *  because no backend in the window is under cap, is not counted. The affinity-loss signal. */
 export const STAT_DISPLACED = 2;
 /** The number of stats indices in this version (a slab must be at least this long). */
 export const STAT_COUNT = 3;
@@ -182,6 +183,33 @@ function _kthEligible(b) {
 }
 
 /**
+ * Validate a weight for a COLD mutator: typeof FIRST, so a BigInt / Symbol / object is never coerced (the
+ * _vIdx rule), then uint32. Every rejection is the coded RangeError `LITE_PICK_WEIGHT`.
+ * @param {number} w
+ */
+function _vWeight(w) {
+    if (typeof w !== 'number') {
+        throw _err(RangeError, 'LITE_PICK_WEIGHT', '[lite-pick] weight must be a uint32 number, got ' + typeof w);
+    }
+    if ((w >>> 0) !== w) throw _err(RangeError, 'LITE_PICK_WEIGHT', '[lite-pick] weight must be a uint32: ' + w);
+}
+
+/**
+ * COLD: a ctor seed as a uint32, by `seed >>> 0` (so '5', null, true, -1 and 1.5 are accepted). A value that
+ * cannot be coerced (BigInt, Symbol, an object without or with a throwing conversion) is the coded RangeError
+ * `LITE_PICK_OPTION`, which replaces whatever the conversion threw (the engine's TypeError or the caller's error).
+ * @param {number} seed
+ * @returns {number}
+ */
+function _vSeed(seed) {
+    try {
+        return seed >>> 0;
+    } catch {
+        throw _err(RangeError, 'LITE_PICK_OPTION', '[lite-pick] seed must convert to a uint32, got ' + typeof seed);
+    }
+}
+
+/**
  * Prng -- instance-local, deterministic xorshift32.
  *
  * One PRNG step is a few integer ops and allocates nothing, so a strategy can draw
@@ -193,10 +221,11 @@ function _kthEligible(b) {
 export class Prng {
     /**
      * @param {number} [seed=0x9e3779b9] 32-bit seed (0 is remapped to the default,
-     *   since xorshift stuck at 0 stays 0).
+     *   since xorshift stuck at 0 stays 0). Coerced `>>> 0`; a value that cannot be coerced (BigInt, Symbol)
+     *   throws RangeError `LITE_PICK_OPTION`.
      */
     constructor(seed = 0x9e3779b9) {
-        const s = seed >>> 0;
+        const s = _vSeed(seed);
         this._seed = s === 0 ? 0x9e3779b9 : s;
         this._s = this._seed;
     }
@@ -264,8 +293,8 @@ function _vIdx(i, cap) {
  * Uint8Array (never copied), and an O(1) `_live` count maintained on the cold setEligible()
  * path so a strategy can fail closed in O(1). It never allocates after construction and
  * never calls into a health source. The eligibility view is flipped ONLY through setEligible()
- * (the sole supported writer, which keeps `_live` -- and SmoothWRR's eligible-weight total --
- * exact); a health source / breaker drives that call. A direct `eligible[i]` write bypasses the
+ * (the sole supported writer, which keeps `_live` exact and SmoothWRR's eligible-weight total in
+ * lockstep); a health source / breaker drives that call. A direct `eligible[i]` write bypasses the
  * cache and desyncs `_live` (fail-closed picks, wrong ratios) -- UB (1.0.1 contract). Each
  * balancer needs its OWN eligibility array (a shared `Eligibility` object is deferred to 2.0).
  * pick() only reads.
@@ -345,7 +374,7 @@ export class BalancerBase {
             const v = el[i];
             if (v > 1) {
                 throw _err(Error, 'LITE_PICK_INCONSISTENT', '[lite-pick] eligible[' + i + '] is ' + v +
-                    ': setEligible() writes only 0 and 1, so it was written directly');
+                    ': setEligible() writes only 0 and 1, so it was written directly or passed to the constructor');
             }
             live += v;
         }
@@ -374,7 +403,9 @@ export class BalancerBase {
 
     /**
      * Cold path: mark endpoint i up/down (delegated FROM lite-di-health), keeping the
-     * shared view and the O(1) `_live` count in lockstep. Idempotent. Zero-alloc.
+     * shared view and the O(1) `_live` count in lockstep. Idempotent. Zero-alloc. Any non-zero byte is up
+     * (the constructor accepts 2..255 as up); this writes only 0 or 1, so marking such a node up rewrites its
+     * byte to 1 and leaves `_live` alone.
      * @param {number} i
      * @param {boolean} up
      */
@@ -384,7 +415,7 @@ export class BalancerBase {
         const now = up ? 1 : 0;
         if (was !== now) {
             this._eligible[i] = now;
-            this._live += now ? 1 : -1;
+            if (was === 0 || now === 0) this._live += now ? 1 : -1;   // a byte 2..255 -> 1 was already up
         }
     }
 
@@ -501,10 +532,11 @@ export class RoundRobinBalancer extends BalancerBase {
  * the per-endpoint smoothing accumulators (`_current`, a Float64Array; Float64 absorbs the
  * sum of uint32 weights without overflow and is 0 B/op on the hot path). Weights live in
  * the caller's Uint32Array, but the balancer is the SOLE writer via the cold `setWeight()`,
- * which keeps `_totalEligibleWeight` exact; mutating the weights array directly desyncs the
- * total (documented UB). An eligibility toggle maintains the total AND resets the toggled
- * node's accumulator (ADR 0004: no stale credit across an eligibility epoch -- anti-flap
- * aligned, ADR 0002).
+ * which maintains `_totalEligibleWeight`: exact below 2^53; at or above 2^53 it is the ascending
+ * Float64 sum, recounted in O(cap) per change (a running sum would drift there). Mutating the
+ * weights array directly desyncs the total (documented UB). An eligibility toggle maintains the
+ * total AND resets the toggled node's accumulator (ADR 0004: no stale credit across an
+ * eligibility epoch -- anti-flap aligned, ADR 0002).
  *
  * Bound: O(cap) per pick (one scan of the pool -- SmoothWRR is inherently linear in the
  * pool size, negligible at real endpoint counts), zero-alloc. Fails closed (PICK_NONE)
@@ -532,7 +564,7 @@ export class SmoothWRRBalancer extends BalancerBase {
     /**
      * Cold path: mark endpoint i up/down, maintaining the eligible-weight total and
      * RESETTING the toggled node's accumulator (no stale credit across an eligibility
-     * epoch, ADR 0004). Zero-alloc.
+     * epoch, ADR 0004). Zero-alloc. O(1), or O(cap) while the total is >= 2^53 (a recount).
      * @param {number} i
      * @param {boolean} up
      */
@@ -541,25 +573,44 @@ export class SmoothWRRBalancer extends BalancerBase {
         super.setEligible(i, up);           // validates range, flips the bit, updates _live
         const now = this._eligible[i] !== 0;
         if (was !== now) {
-            this._totalEligibleWeight += now ? this._weights[i] : -this._weights[i];
+            const old = this._totalEligibleWeight;
+            const t = old + (now ? this._weights[i] : -this._weights[i]);
+            this._totalEligibleWeight = old >= 9007199254740992 || t >= 9007199254740992 ? this._recount() : t;
             this._current[i] = 0;           // reset on every eligibility transition
         }
     }
 
     /**
-     * Cold path: reconfigure endpoint i's weight, keeping the eligible-weight total exact.
+     * COLD: the eligible-weight total from scratch, ASCENDING -- the same order as the constructor and
+     * assertConsistent, so the three agree bit for bit at any size. Used once the total reaches 2^53, where a
+     * running +=/-= drifts (Float64 no longer holds every integer). O(cap), reads only. Internal.
+     * @returns {number}
+     */
+    _recount() {
+        const cap = this._cap, el = this._eligible, wt = this._weights;
+        let t = 0;
+        for (let i = 0; i < cap; i++) if (el[i]) t += wt[i];
+        return t;
+    }
+
+    /**
+     * Cold path: reconfigure endpoint i's weight, maintaining the eligible-weight total (exact below 2^53;
+     * at or above it the ascending Float64 sum, recounted in O(cap)).
      * @param {number} i
      * @param {number} w  new weight (uint32)
      */
     setWeight(i, w) {
         _vIdx(i, this._cap);
+        _vWeight(w);
         const nw = w >>> 0;
-        if (nw !== w) throw _err(RangeError, 'LITE_PICK_WEIGHT', '[lite-pick] weight must be a uint32: ' + w);
         const old = this._weights[i];
         if (nw === old) return;
         this._weights[i] = nw;
         this._current[i] = 0;               // reset credit: a reweighted node holds no stale accumulator
-        if (this._eligible[i]) this._totalEligibleWeight += nw - old;
+        if (this._eligible[i]) {
+            const was = this._totalEligibleWeight, t = was + (nw - old);
+            this._totalEligibleWeight = was >= 9007199254740992 || t >= 9007199254740992 ? this._recount() : t;
+        }
     }
 
     /**
@@ -759,14 +810,16 @@ function _tieOpts(opts) {
         }
         const v = desc.value;   // the ONE read of this key
         if (v === undefined) continue;
+        // For the messages below: an object or function by its type, so a user toString is never run.
+        const shown = (typeof v === 'object' && v !== null) || typeof v === 'function' ? typeof v : String(v);
         if (key === 'seed') {
             if (!(Number.isInteger(v) && v >= 0 && v <= 0xFFFFFFFF)) {
-                throw _err(RangeError, 'LITE_PICK_OPTION', '[lite-pick] seed must be an integer in [0, 2^32 - 1]: ' + String(v));
+                throw _err(RangeError, 'LITE_PICK_OPTION', '[lite-pick] seed must be an integer in [0, 2^32 - 1]: ' + shown);
             }
             seed = v;
         } else {
             if (_TIE_MODES.indexOf(v) < 0) {
-                throw _err(RangeError, 'LITE_PICK_OPTION', "[lite-pick] ties must be 'rotate' or 'random': " + String(v));
+                throw _err(RangeError, 'LITE_PICK_OPTION', "[lite-pick] ties must be 'rotate' or 'random': " + shown);
             }
             ties = v;
         }
@@ -896,13 +949,14 @@ export class LeastConnBalancer extends BalancerBase {
         return best;                              // best >= 0 guaranteed while _live > 0
     }
 
-    /** Cold snapshot (1.1.0): the base fields plus the total in flight, the tie mode (1.2.0) and the tie cursor (-1 when 'random'). */
+    /** Cold snapshot (1.1.0): the base fields plus the total in flight, the tie mode (1.2.0) and the tie cursor (in [0, capacity); -1 when 'random'). */
     describe() {
         const d = super.describe();
         d.strategy = 'LeastConn';
         d.inflight = _sum(this._inflight, this._cap);
         d.ties = this._ties;
-        d.tieCursor = this._ties === 'random' ? -1 : this._cur;   // -1: not applicable in 'random' mode
+        // The next scan's start in [0, cap), wrapped as pick() wraps it; -1: not applicable in 'random' mode.
+        d.tieCursor = this._ties === 'random' ? -1 : this._cur < this._cap ? this._cur : 0;
         return d;
     }
 }
@@ -1040,14 +1094,15 @@ export class SedBalancer extends BalancerBase {
         return this._weights[i];
     }
 
-    /** Cold snapshot (1.1.0): the base fields plus the total in flight, the weights, the tie mode (1.2.0) and the tie cursor (-1 when 'random'). */
+    /** Cold snapshot (1.1.0): the base fields plus the total in flight, the weights, the tie mode (1.2.0) and the tie cursor (in [0, capacity); -1 when 'random'). */
     describe() {
         const d = super.describe();
         d.strategy = 'SED';
         d.inflight = _sum(this._inflight, this._cap);
         d.weights = Array.from(this._weights.subarray(0, this._cap));
         d.ties = this._ties;
-        d.tieCursor = this._ties === 'random' ? -1 : this._cur;   // -1: not applicable in 'random' mode
+        // The next scan's start in [0, cap), wrapped as pick() wraps it; -1: not applicable in 'random' mode.
+        d.tieCursor = this._ties === 'random' ? -1 : this._cur < this._cap ? this._cur : 0;
         return d;
     }
 }
@@ -1199,14 +1254,15 @@ export class NqBalancer extends BalancerBase {
         return this._weights[i];
     }
 
-    /** Cold snapshot (1.1.0): the base fields plus the total in flight, the weights, the tie mode (1.2.0) and the tie cursor (-1 when 'random'). */
+    /** Cold snapshot (1.1.0): the base fields plus the total in flight, the weights, the tie mode (1.2.0) and the tie cursor (in [0, capacity); -1 when 'random'). */
     describe() {
         const d = super.describe();
         d.strategy = 'NQ';
         d.inflight = _sum(this._inflight, this._cap);
         d.weights = Array.from(this._weights.subarray(0, this._cap));
         d.ties = this._ties;
-        d.tieCursor = this._ties === 'random' ? -1 : this._cur;   // -1: not applicable in 'random' mode
+        // The next scan's start in [0, cap), wrapped as pick() wraps it; -1: not applicable in 'random' mode.
+        d.tieCursor = this._ties === 'random' ? -1 : this._cur < this._cap ? this._cur : 0;
         return d;
     }
 }
@@ -1723,7 +1779,7 @@ export class ConsistentHashBalancer extends BalancerBase {
             throw _err(RangeError, 'LITE_PICK_ARRAY', '[lite-pick] weights must be a Uint32Array of length >= capacity');
         }
         this._m = m;
-        this._seed = seed >>> 0;
+        this._seed = _vSeed(seed);
         // Balancer-owned weights (the SmoothWRR sole-writer precedent): copied, then the sole
         // mutator is setWeight (which rebuilds). Unweighted default = equal weight 1.
         this._weights = new Uint32Array(capacity);
@@ -1823,8 +1879,8 @@ export class ConsistentHashBalancer extends BalancerBase {
      */
     setWeight(i, w) {
         _vIdx(i, this._cap);
+        _vWeight(w);
         const nw = w >>> 0;
-        if (nw !== w) throw _err(RangeError, 'LITE_PICK_WEIGHT', '[lite-pick] weight must be a uint32: ' + w);
         if (nw === this._weights[i]) return;
         this._weights[i] = nw;
         this._build();
@@ -2122,7 +2178,7 @@ export class BoundedLoadBalancer extends ConsistentHashBalancer {
             if (!capActive || inf[i] < cap) return i;   // sticky home, under cap: the common fast path
             firstEligible = i;
         }
-        this._stats[STAT_DISPLACED] += 1;         // D7: home down or over cap (the probe path only)
+        const home = firstEligible;               // the over-cap home, or -1: home down
         // Bounded forward-probe (M8's exact walk): the first eligible AND under-cap backend wins; a hot
         // home OVERFLOWS to its neighbours. Past the window we fall back to the sticky first-eligible.
         for (let p = 0; p < CH_PROBE_LIMIT; p++) {
@@ -2130,10 +2186,14 @@ export class BoundedLoadBalancer extends ConsistentHashBalancer {
             if (slot >= M) slot = 0;
             i = lookup[slot];
             if (el[i]) {
-                if (!capActive || inf[i] < cap) return i;   // eligible + under cap: overflow target
+                if (!capActive || inf[i] < cap) {   // eligible + under cap: overflow target (never the home)
+                    this._stats[STAT_DISPLACED] += 1;   // D7: not the home backend
+                    return i;
+                }
                 if (firstEligible < 0) firstEligible = i;    // remember the first eligible (fallback)
             }
         }
+        if (home < 0) this._stats[STAT_DISPLACED] += 1;   // D7: home down; an over-cap home returned below is not displaced
         // Nothing eligible in the window: the cold full-table sweep (L3), cap ignored (never a dead pick).
         return firstEligible >= 0 ? firstEligible : this._sweep(slot);
     }
@@ -2341,8 +2401,8 @@ export class WeightedRandomBalancer extends BalancerBase {
      */
     setWeight(i, w) {
         _vIdx(i, this._cap);
+        _vWeight(w);
         const nw = w >>> 0;
-        if (nw !== w) throw _err(RangeError, 'LITE_PICK_WEIGHT', '[lite-pick] weight must be a uint32: ' + w);
         // 1.2.0: compare against the BUILT value, like setWeights -- the caller's shared array may already
         // hold `nw` (an in-place edit), so a compare against _weights would skip a needed rebuild.
         this._weights[i] = nw;

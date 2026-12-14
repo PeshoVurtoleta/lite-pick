@@ -172,3 +172,21 @@ amendment above; this adds only what they omit and points there for the rest.
 - **Stale figure fixed in the test header.** The "NOT gated" note quoted L7 (~1374 B/run on Node 22) as "above L3's
   ~1108"; 1108 was the pre-re-pin L3 (L3 is 1092.8 on v22.23.3). The comment now says "above a successful run's L3" and
   keeps ~1374 attributed as last measured; no fresh L7 figure was taken.
+
+## Amendment 2026-12-14 (unreleased): `tries`, `new Pool()` capacity and clock validation, stated exactly
+
+`tries` and capacity were found by the 2026-12-11 audit, the `clock()` item while fixing them; none of it changes Fork
+2's ownership split (spatial failover here, temporal retry in the caller).
+
+- **`tries` (Fork 2).** `tries` (default 1) is the maximum number of distinct-endpoint attempts. `Infinity`, or any
+  value above 2^31 - 1, means every endpoint (through 1.2.1 `Infinity` made ONE attempt and a finite value above
+  2^31 - 1 wrapped, because the count went through `| 0`). NaN, 0 and negative values count as 1; a fraction is
+  truncated (anything below 1 counts as 1); a negative value below -2^31 could wrap to a positive count before. A BigInt `tries`
+  still throws a TypeError. Rejecting NaN / 0 / negative / fractional `tries` is held for 2.0 (ROADMAP "2.0
+  candidates"): rejecting more input breaks callers in a minor.
+- **`new Pool()` capacity (Fork 4, duck-typed balancer).** A balancer whose `capacity` is not an integer >= 1 is
+  rejected at construction with RangeError `LITE_PICK_ARGUMENT`. Capacity 0 used to construct and then reject a run with
+  `LITE_PICK_NONE` when pick() returned `PICK_NONE`.
+- **`clock()` (clock validation).** For a reading that is an object or a function: before dispatch it always fails the
+  run with `LITE_PICK_CLOCK_INVALID`; at settle that coded error is the `.cause` of `LITE_PICK_FEEDBACK` (fn
+  succeeded) or the `liteFeedbackError` on fn's error (fn failed). No user `toString` runs.

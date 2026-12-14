@@ -144,3 +144,18 @@ attempt, ok, error, aborted }`, once per attempt, from `Pool.run` only (never th
   test files of ad3b383; tests / pass / skipped per file): on Node v26.8.2 (node_modules installed)
   Observability 17 / 17 / 0, PoolChannels 17 / 17 / 0, TreeShake 65 / 65 / 0; on Node v18.20.8 (no
   node_modules) Observability 17 / 15 / 2, PoolChannels 17 / 12 / 5, TreeShake 65 / 10 / 55.
+
+## Amendment 2026-12-14 (unreleased): `STAT_DISPLACED`, `tieCursor` and the eligibility byte, stated exactly
+
+Found by the 2026-12-11 audit.
+
+- **`STAT_DISPLACED` (Fork 2).** It counts a ConsistentHash / BoundedLoad keyed pick that did not return its home
+  slot's backend: the home is down, or (BoundedLoad) it is over cap and the probe window holds an eligible under-cap
+  backend. An over-cap home returned anyway, because no eligible backend in the window is under cap, is NOT counted.
+  Through 1.2.1 BoundedLoad counted it, so displaced reads lower on BoundedLoad pools that run at their cap. Still
+  counted only off the healthy path.
+- **`tieCursor` (Fork 3).** `describe().tieCursor` is the next scan's start, in [0, capacity); -1 under
+  `ties: 'random'`. It could read `capacity` before.
+- **Eligibility byte (Fork 4).** Any non-zero byte counts as up (the constructor accepts 2..255); `setEligible` writes
+  only 0 or 1, and marking up a node whose byte is already 2..255 no longer counts it into `live` twice.
+  `assertConsistent` still rejects a byte above 1 (`LITE_PICK_INCONSISTENT`).

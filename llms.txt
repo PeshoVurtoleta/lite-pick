@@ -122,9 +122,10 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
 ## Design ownership (decisions/0001, 0002)
 
 - IN-PROCESS first (workers, DI services); remote HTTP is a thin optional adapter.
-- Eligibility is a `Uint8Array` (1 = pickable, 0 = down) READ by `pick()`. At runtime it is
+- Eligibility is a `Uint8Array` (1 = pickable, 0 = down) READ by `pick()`; any non-zero byte counts as up
+  (the constructor accepts 2..255; `setEligible` writes only 0 or 1). At runtime it is
   flipped ONLY through `setEligible(i, up)` (the sole supported writer, which keeps the cached
-  `live` count -- and SmoothWRR's eligible-weight total -- exact); @zakkster/lite-di-health /
+  `live` count -- and SmoothWRR's eligible-weight total -- in step); @zakkster/lite-di-health /
   circuit breakers DRIVE that call. A direct byte write desyncs the cache (fail-closed picks,
   wrong ratios) -- UB. Each balancer needs its OWN eligibility array (a shared `Eligibility`
   value object is deferred to 2.0; ADR 0001, amended 1.0.1). No second internal copy.
@@ -142,11 +143,14 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
 - ERROR CODES (1.1.0, semver API; messages are not): every error the kernel or /pool throws or rejects
   with keeps its class (TypeError / RangeError / Error) and carries `code`: `LITE_PICK_CAPACITY`,
   `LITE_PICK_ARRAY` (wrong typed array / too short / bad stats slab), `LITE_PICK_INDEX`,
-  `LITE_PICK_WEIGHT`, `LITE_PICK_OPTION` (constructor / run option: tauNs, M, eps, minCap,
-  failurePenaltyNs; the 1.2.0 LeastConn / SED / NQ `TieOptions`: a bad `ties` or `seed` VALUE is a
-  RangeError, a non-plain options object, an unknown key or an accessor key is a TypeError),
-  `LITE_PICK_ARGUMENT` (recordRtt sample / now, note delta, Pool.run fn, Pool's balancer,
-  liteQueryFetcher args), `LITE_PICK_ABSTRACT`, `LITE_PICK_INCONSISTENT` (assertConsistent);
+  `LITE_PICK_WEIGHT` (a non-number weight is this RangeError, never coerced), `LITE_PICK_OPTION`
+  (constructor / run option: tauNs, M, eps, minCap,
+  failurePenaltyNs; a positional `seed` is coerced `>>> 0` and one that cannot be coerced (BigInt, Symbol)
+  is this RangeError; the 1.2.0 LeastConn / SED / NQ `TieOptions`: a bad `ties` or `seed` VALUE is a
+  RangeError (an object or function is named by its type, no user toString runs), a non-plain options
+  object, an unknown key or an accessor key is a TypeError),
+  `LITE_PICK_ARGUMENT` (recordRtt sample / now, note delta, Pool.run fn, Pool's balancer and its
+  capacity, liteQueryFetcher args), `LITE_PICK_ABSTRACT`, `LITE_PICK_INCONSISTENT` (assertConsistent);
   /pool adds `LITE_PICK_KEY_REQUIRED`, `LITE_PICK_CLOCK_REQUIRED`, `LITE_PICK_CLOCK_INVALID`,
   `LITE_PICK_ABORTED`, `LITE_PICK_NONE`, `LITE_PICK_FEEDBACK`. Type: `LitePickErrorCode`.
 - `CODES` (1.2.0) -- a FROZEN runtime map of those 14 codes, value === key (`CODES.LITE_PICK_INDEX ===
@@ -156,8 +160,10 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
   stats slab indices (1.1.0). FALLBACK_SCANS: the P2C / PeakEWMA / WeightedRandom very-sparse fallback
   or the ConsistentHash / BoundedLoad full-table sweep ran. REBUILDS: a CH / BL / WR table build actually
   PERFORMED (the constructor's too; 1.2.0: a `setWeights` equal to the built snapshot performs none and
-  counts nothing, `rebuild()` always builds). DISPLACED: a CH / BL keyed pick did not return its home backend (home down, or BL
-  over cap). Counted only off the healthy pick path (a per-pick counter cost RoundRobin 2.1 -> 5.7 ns,
+  counts nothing, `rebuild()` always builds). DISPLACED: a CH / BL keyed pick did not return its home slot's
+  backend: home down, or (BL) home over cap with an eligible under-cap backend in the probe window. An
+  over-cap home returned anyway (no eligible backend in the window is under cap) is not counted (through
+  1.2.1 BL counted it). Counted only off the healthy pick path (a per-pick counter cost RoundRobin 2.1 -> 5.7 ns,
   and the caller already sees every pick / PICK_NONE); a displaced pick pays ~0.5 ns. Never reset by the
   library -- read deltas; Float64 is exact to 2^53. Indices are only ever APPENDED: size slabs with
   STAT_COUNT, never a literal.
@@ -191,7 +197,7 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
     would use now; null while inactive); WeightedRandom `weights`, `weightSum`. Node's `util.inspect` /
     `console.log` print it under the class name (`Symbol.for('nodejs.util.inspect.custom')`, no import).
   - `assertConsistent()` -> void (1.1.0, audit H2). Cold, opt-in, O(cap): recount the live count from
-    `eligible[]` (and reject a byte other than 0/1), SmoothWRR's eligible-weight total, WeightedRandom's
+    `eligible[]` (and reject a byte above 1), SmoothWRR's eligible-weight total, WeightedRandom's
     weights ELEMENT BY ELEMENT against the snapshot the alias table was built from (naming the first
     mismatched index) plus an eligible-weight-sum recount, BoundedLoad's noted total vs the inflight
     sum, PeakEWMA's sampled bitmap (0 / 1 only, and set iff the pool mean has a sample; 1.2.0), and
@@ -209,8 +215,9 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
   - `new SmoothWRRBalancer(capacity, eligible, weights)` -- `weights` is a Uint32Array
     (length >= capacity); the balancer is the sole writer via setWeight (direct mutation
     desyncs the total -- UB).
-  - `setWeight(i, w)` -> void. COLD. Reconfigure endpoint i's weight (uint32), keeping the
-    eligible-weight total exact.
+  - `setWeight(i, w)` -> void. COLD. Reconfigure endpoint i's weight (uint32; a non-number throws
+    RangeError `LITE_PICK_WEIGHT`, never coerced), maintaining the eligible-weight total: exact below
+    2^53; at or above 2^53 it is the ascending Float64 sum, recounted in O(cap) per change.
   - `setEligible(i, up)` -> void. COLD. Overrides the base to maintain the eligible-weight
     total and reset the toggled node's accumulator (no stale credit across an epoch, ADR 0004).
   - `pick()` -> number. Next endpoint by nginx smooth weighted round-robin (`current +=
@@ -263,7 +270,8 @@ the contract + balance + tail -- never an "N times faster" headline (decisions/0
   reservoir (~ln k PRNG draws for a k-way tie, 0 B/op); `seed` integer in [0, 2^32 - 1], default 0x9e3779b9
   (`seed: 0` maps to the default). NQ 'random' first tries up to 4 random draws for an idle node. A 'random'
   instance carries its OWN `pick` (a different hidden class than 'rotate': do not mix modes at one hot call
-  site). `describe()` gains `ties`; `tieCursor` is -1 in random mode. Cost of 'random' (report only; measured
+  site). `describe()` gains `ties`; `tieCursor` is the next scan's start, in [0, capacity), and -1 in
+  random mode. Cost of 'random' (report only; measured
   2026-12-08, cap 64, 'random' vs the default 'rotate', median of 10 rounds): LeastConn ~1.1-2.8x, SED ~1.2-2.1x,
   NQ 1.24x all-busy, about equal all-idle, up to ~9.3x when only some nodes are idle -- a large ratio on a small
   base, since 'rotate' finds an idle node in a few ns there; one host, not a law;
@@ -488,7 +496,9 @@ duck-typed and imports NOTHING from lite-query.
 - `Pool` -- class. Wraps a balancer + the caller-owned in-flight view.
   - `new Pool(balancer, inflight)` -- `balancer` is duck-typed (any `{ pick(): number, capacity,
     live }` -- every lite-pick strategy qualifies); `inflight` is the SAME caller-owned Uint32Array
-    the balancer reads (length >= balancer.capacity). Throws on a bad balancer / undersized view.
+    the balancer reads (length >= balancer.capacity). Throws on a bad balancer / undersized view,
+    and RangeError `LITE_PICK_ARGUMENT` when `balancer.capacity` is not an integer >= 1 (capacity 0
+    used to construct, then reject a run with `LITE_PICK_NONE` when pick() returned PICK_NONE).
   - `balancer` / `inflight` -- readonly getters.
   - `run(fn, opts?)` -> Promise. `opts` may be omitted or `null`. Picks an endpoint, increments its
     in-flight on DISPATCH, awaits `fn(endpoint, signal)`, decrements on SETTLE (in a finally --
@@ -500,8 +510,11 @@ duck-typed and imports NOTHING from lite-query.
     No neighbour double share (K10: the failed backend's neighbour got ~2x the spill), and a removed (weight-0)
     backend is never chosen. It STOPS with the last error as soon as no untried eligible POSITIVE-WEIGHT
     endpoint remains -- so a 1-node pool with `tries: 3` makes ONE attempt (Pool owns SPATIAL failover, not
-    temporal retry). `opts.tries` default 1 = no failover. Rejects `code:'LITE_PICK_NONE'` when no
-    endpoint is eligible. FIXED (1.2.0, K10 + weight 0): failover is weight-aware -- see the failover note above.
+    temporal retry). `opts.tries` default 1 = no failover; it is the max number of distinct-endpoint attempts:
+    Infinity or any value above 2^31 - 1 means every endpoint (through 1.2.1 Infinity made ONE attempt and a
+    finite value above 2^31 - 1 wrapped through `| 0`); NaN, 0 and negative count as 1; a fraction is truncated
+    (anything below 1 counts as 1); a BigInt is the engine's uncoded TypeError. Rejects
+    `code:'LITE_PICK_NONE'` when no endpoint is eligible. FIXED (1.2.0, K10 + weight 0): failover is weight-aware -- see the failover note above.
     ABORT (M-Item5): `opts.signal` is checked before EVERY attempt -- an already-aborted signal
     dispatches NOTHING and rejects with the signal's `reason`, else `code:'LITE_PICK_ABORTED'`; an
     abort after a failure stops failover and propagates.
@@ -510,7 +523,8 @@ duck-typed and imports NOTHING from lite-query.
     (`code:'LITE_PICK_KEY_REQUIRED'` otherwise) and Pool drives `pick(key)`; a LATENCY balancer
     (`constructor.LATENCY === true`: PeakEWMA) REQUIRES an `opts.clock`
     (`code:'LITE_PICK_CLOCK_REQUIRED'` otherwise), read (validated finite, else
-    `code:'LITE_PICK_CLOCK_INVALID'`) BEFORE dispatch and passed as `pick(now)`. The CLOCK reading NEVER
+    `code:'LITE_PICK_CLOCK_INVALID'`; a reading that is an object or function always fails this way, no
+    user toString runs) BEFORE dispatch and passed as `pick(now)`. The CLOCK reading NEVER
     reaches a key-routed pick; a LATENCY balancer never receives the KEY. An UNMARKED balancer keeps the
     1.0.0 semantics: a supplied `opts.key` drives `pick(key)` verbatim (mark the class
     `static KEYED = true` for key validation), else a clocked run passes the reading to `pick(now)`.
@@ -536,7 +550,8 @@ duck-typed and imports NOTHING from lite-query.
     failover; the caller / query cache owns TEMPORAL retry (decisions/0007).
 - `liteQueryFetcher(pool, perEndpoint, opts?)` -> a `({ key, signal }) => Promise` fetcher for a
   query cache (lite-query's `fetcher`, or any fetcher-shaped consumer). `perEndpoint({ endpoint,
-  key, signal })` -> the per-endpoint work. `opts.tries` (default 1) is the spatial failover count;
+  key, signal })` -> the per-endpoint work. `opts.tries` (default 1) is the spatial failover count (same
+  rules as `pool.run`);
   `opts.clock` and `opts.failurePenaltyNs` are forwarded to `pool.run` (they feed a latency-aware
   balancer). `ctx.key` is the query-cache key (arbitrary), NOT the integer routing key -- so this
   generic adapter does not drive `pick(key)`; supply routing keys via `pool.run` directly. Imports

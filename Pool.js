@@ -215,11 +215,15 @@ function _err(Ctor, code, msg) {
 
 /**
  * The coded error for a non-finite clock reading (N7: every Pool error carries a `.code`). Cold path.
+ * An object or function reading is named by its type only: String(v) would run the caller's toString, and
+ * a throwing one would replace this coded error.
  * @param {unknown} v  the reading clock() returned
  * @returns {Error}
  */
 function _clockInvalid(v) {
-    const e = new Error('[lite-pick] clock() must return a finite number, got ' + String(v));
+    const t = typeof v;
+    const e = new Error('[lite-pick] clock() must return a finite number, got ' +
+        ((t === 'object' && v !== null) || t === 'function' ? t : String(v)));
     e.code = 'LITE_PICK_CLOCK_INVALID';
     return e;
 }
@@ -251,6 +255,7 @@ export class Pool {
     /**
      * @param {{ pick(): number, capacity: number, live: number }} balancer  a lite-pick
      *   strategy (RoundRobin / SmoothWRR / P2C / LeastConn / SED / NQ) or a duck-compatible one.
+     *   `capacity` must be an integer >= 1 (else a RangeError, `LITE_PICK_ARGUMENT`).
      * @param {Uint32Array} inflight  the SAME caller-owned in-flight view the balancer reads
      *   (length >= balancer.capacity). Pool is the increment/decrement authority around run().
      */
@@ -261,6 +266,10 @@ export class Pool {
         }
         if (!(inflight instanceof Uint32Array) || inflight.length < balancer.capacity) {
             throw _err(RangeError, 'LITE_PICK_ARRAY', '[lite-pick] inflight must be a Uint32Array of length >= balancer.capacity');
+        }
+        // After the length check, so an input that check already rejects keeps its LITE_PICK_ARRAY code.
+        if (!Number.isInteger(balancer.capacity) || balancer.capacity < 1) {
+            throw _err(RangeError, 'LITE_PICK_ARGUMENT', '[lite-pick] balancer.capacity must be an integer >= 1, got ' + balancer.capacity);
         }
         this._b = balancer;
         this._inflight = inflight;
@@ -329,8 +338,9 @@ export class Pool {
      * @param {(endpoint: number, signal?: { readonly aborted: boolean }) => (Promise<T>|T)} fn
      * @param {{ signal?: { readonly aborted: boolean, reason?: unknown, throwIfAborted?(): void },
      *   tries?: number, clock?: () => number, key?: number, failurePenaltyNs?: number } | null} [opts]
-     *   `tries` (default 1 = no failover) is the max distinct-endpoint attempts; `signal` is passed to
-     *   `fn` and, when already aborted, dispatches NOTHING (the abort always propagates); `clock`
+     *   `tries` (default 1 = no failover) is the max distinct-endpoint attempts: Infinity or any value
+     *   above 2^31 - 1 means every endpoint; NaN, 0 and negative count as 1; a fraction is truncated.
+     *   `signal` is passed to `fn` and, when already aborted, dispatches NOTHING (the abort always propagates); `clock`
      *   (REQUIRED for a latency balancer) is a caller-owned nanosecond source driving `pick(now)` +
      *   `recordRtt`; `key` (REQUIRED for a keyed balancer, forwarded verbatim to an unmarked one) is a
      *   caller-supplied INTEGER routing key;
@@ -341,8 +351,8 @@ export class Pool {
     async run(fn, opts) {
         if (typeof fn !== 'function') throw _err(TypeError, 'LITE_PICK_ARGUMENT', '[lite-pick] Pool.run needs a function');
         const o = opts != null ? opts : undefined;      // L1: run(fn, null) / run(fn) are valid
-        const rawTries = o && o.tries != null ? (o.tries | 0) : 1;
-        const tries = rawTries > 0 ? rawTries : 1;
+        const rawTries = o && o.tries != null ? +o.tries : 1;
+        const tries = rawTries > 2147483647 ? Math.max(1, this._b.capacity | 0) : rawTries >= 1 ? rawTries | 0 : 1;
         const signal = o ? o.signal : undefined;
         const b = this._b, inflight = this._inflight;
 
@@ -588,9 +598,10 @@ export class Pool {
  * @template T
  * @param {Pool} pool
  * @param {(ctx: { endpoint: number, key: any, signal?: { readonly aborted: boolean } }) => (Promise<T>|T)} perEndpoint
- * @param {{ tries?: number, clock?: () => number, failurePenaltyNs?: number }} [opts]  spatial failover
- *   attempts (default 1), an optional nanosecond clock, and the failure penalty -- all forwarded to
- *   `pool.run` (the clock/penalty feed a latency-aware balancer).
+ * @param {{ tries?: number, clock?: () => number, failurePenaltyNs?: number }} [opts]  `tries`
+ *   (default 1) is the max distinct-endpoint attempts: Infinity or any value above 2^31 - 1 means every
+ *   endpoint; NaN, 0 and negative count as 1; a fraction is truncated. Plus an optional nanosecond clock
+ *   and the failure penalty -- all forwarded to `pool.run` (the clock/penalty feed a latency-aware balancer).
  * @returns {(ctx: { key: any, signal?: { readonly aborted: boolean } }) => Promise<T>}
  */
 export function liteQueryFetcher(pool, perEndpoint, opts) {

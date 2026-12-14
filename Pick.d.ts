@@ -20,17 +20,19 @@ export const PICK_NONE: -1;
  * The stable `code` on every error lite-pick throws or rejects with (1.1.0). Messages may change in any
  * release; codes are semver API. The error CLASS is stable: `TypeError` ONLY when a required numeric option
  * or argument is not a number (tauNs / table size M / eps / minCap / note's delta / recordRtt's sample or
- * clock), when a LeastConn / SED / NQ `TieOptions` argument is not a plain object, has an unknown key or an
- * accessor key (`LITE_PICK_OPTION`; a bad `ties` / `seed` VALUE is a RangeError), and when `Pool` /
- * `liteQueryFetcher` get a non-function or a structurally-invalid balancer;
+ * clock; NOT a weight, a seed or an index -- see below), when a LeastConn / SED / NQ `TieOptions` argument is
+ * not a plain object, has an unknown key or an accessor key (`LITE_PICK_OPTION`; a bad `ties` / `seed` VALUE is a
+ * RangeError), and when `Pool` / `liteQueryFetcher` get a non-function or a structurally-invalid balancer;
  * `RangeError` for an out-of-range or out-of-domain VALUE (index -- an index of ANY non-number type, BigInt and
- * Symbol included, is a RangeError `LITE_PICK_INDEX`, never a TypeError; capacity, weight, a non-finite or negative
+ * Symbol included, is a RangeError `LITE_PICK_INDEX`, never a TypeError; likewise a non-number weight is a
+ * RangeError `LITE_PICK_WEIGHT`, never coerced; a positional `seed` argument is coerced `>>> 0`, and one that
+ * cannot be coerced (BigInt, Symbol) is a RangeError `LITE_PICK_OPTION`; capacity, a non-finite or negative
  * number, an option outside its domain) AND for a typed-array argument of the wrong type or too short
  * (`LITE_PICK_ARRAY` -- a wrong CONTAINER type is a RangeError, never a TypeError); `Error` otherwise. Kernel:
  * CAPACITY, ARRAY (a typed array of the wrong type or too short, or a bad stats slab), INDEX, WEIGHT, OPTION
  * (a constructor / run option out of its domain), ARGUMENT (a call argument: recordRtt's sample / clock,
- * note's delta, Pool.run's fn), ABSTRACT, INCONSISTENT (assertConsistent). Pool adds KEY_REQUIRED,
- * CLOCK_REQUIRED, CLOCK_INVALID, ABORTED, NONE, FEEDBACK.
+ * note's delta, Pool.run's fn, Pool's balancer and its capacity), ABSTRACT, INCONSISTENT (assertConsistent).
+ * Pool adds KEY_REQUIRED, CLOCK_REQUIRED, CLOCK_INVALID, ABORTED, NONE, FEEDBACK.
  */
 export type LitePickErrorCode =
     | 'LITE_PICK_CAPACITY' | 'LITE_PICK_ARRAY' | 'LITE_PICK_INDEX' | 'LITE_PICK_WEIGHT' | 'LITE_PICK_OPTION'
@@ -67,7 +69,11 @@ export const STAT_FALLBACK_SCANS: 0;
  * `rebuild()` always builds.
  */
 export const STAT_REBUILDS: 1;
-/** A ConsistentHash / BoundedLoad keyed pick that did not return its home backend (home down, or over cap). */
+/**
+ * A ConsistentHash / BoundedLoad keyed pick that did not return its home slot's backend: home down, or
+ * (BoundedLoad) home over cap with an under-cap backend in the probe window. An over-cap home returned anyway,
+ * because no backend in the window is under cap, is not counted.
+ */
 export const STAT_DISPLACED: 2;
 /** The number of stats indices in this version (3 in 1.1.x; indices are only ever appended, so this only grows). */
 export const STAT_COUNT: 3;
@@ -92,7 +98,12 @@ export interface BalancerDescription {
  * `reset()`-able so the balance benchmark stays reproducible.
  */
 export class Prng {
-    /** @param seed 32-bit seed; 0 is remapped to the default. */
+    /**
+     * @param seed 32-bit seed, coerced `>>> 0`; 0 is remapped to the default.
+     * @throws RangeError (`LITE_PICK_OPTION`) on a seed that cannot be coerced (BigInt, Symbol, an object whose
+     *   conversion throws). Every balancer's positional `seed` argument follows the same rule; the `TieOptions`
+     *   `seed` is stricter (an integer in [0, 2^32 - 1], never coerced).
+     */
     constructor(seed?: number);
     /** One xorshift32 step -> a uint32 in [1, 2^32). */
     next(): number;
@@ -113,6 +124,7 @@ export class BalancerBase {
     /**
      * @param capacity endpoint count (fixed).
      * @param eligible 1 = pickable, 0 = down (length >= capacity); per-balancer, flipped only via `setEligible`.
+     *   Any non-zero byte counts as up, but `assertConsistent` rejects a byte above 1.
      */
     constructor(capacity: number, eligible: Uint8Array);
     /** Endpoint count (fixed at construction). */
@@ -123,6 +135,8 @@ export class BalancerBase {
      *  out-of-range `i` is `false` (never throws, never coerces `i`). */
     isEligible(i: number): boolean;
     /** Cold path: the only supported eligibility writer -- flips `i` up/down and keeps the live count exact.
+     *  Writes only 0 or 1: marking up a node whose byte is 2..255 (already up) rewrites the byte to 1 and leaves
+     *  the live count alone.
      *  Throws `RangeError` (`LITE_PICK_INDEX`) on a non-number (incl. a numeric string like '2', a BigInt, a
      *  Symbol), non-integer or out-of-range index. */
     setEligible(i: number, up: boolean): void;
@@ -142,7 +156,8 @@ export class BalancerBase {
      * plus an eligible-weight sum recount; BoundedLoad's noted total; PeakEWMA's sampled bitmap -- 0 / 1 only,
      * and set iff the pool mean has a sample, 1.2.0; ConsistentHash / BoundedLoad's all-zero-weights mask
      * vs the built weights, 1.2.0) and throw `LITE_PICK_INCONSISTENT` on
-     * a mismatch -- the trace of a direct `eligible[i]` / `weights[i]` write or a missing `note()`. O(cap).
+     * a mismatch -- the trace of a direct `eligible[i]` / `weights[i]` write or a missing `note()` -- and on an
+     * `eligible` byte above 1 (written directly or passed to the constructor). O(cap).
      */
     assertConsistent(): void;
     /**
@@ -185,7 +200,12 @@ export class SmoothWRRBalancer extends BalancerBase {
      * @param weights per-endpoint weights (length >= capacity); mutate only via setWeight.
      */
     constructor(capacity: number, eligible: Uint8Array, weights: Uint32Array);
-    /** Cold path: reconfigure endpoint `i`'s weight, keeping the eligible-weight total exact. */
+    /**
+     * Cold path: reconfigure endpoint `i`'s weight, maintaining the eligible-weight total. The total is exact below
+     * 2^53; at or above 2^53 it is the ascending Float64 sum, recounted in O(cap) per `setWeight` / `setEligible`
+     * change.
+     * @throws RangeError (`LITE_PICK_WEIGHT`) on a `w` that is not a uint32 number (a non-number is never coerced).
+     */
     setWeight(i: number, w: number): void;
     /**
      * Cold, read-only (1.2.0): endpoint `i`'s weight -- the live caller-owned `weights[i]`.
@@ -195,7 +215,7 @@ export class SmoothWRRBalancer extends BalancerBase {
     weightOf(i: number): number;
     /** Next endpoint by smooth weighting, or `PICK_NONE` when the eligible-weight sum is 0. */
     pick(): number;
-    /** Snapshot: plus the weights (a copy) and the cached eligible-weight total. */
+    /** Snapshot: plus the weights (a copy) and the cached eligible-weight total (exact below 2^53; see `setWeight`). */
     describe(): BalancerDescription & { strategy: 'SmoothWRR'; weights: number[]; eligibleWeight: number };
 }
 
@@ -257,7 +277,7 @@ export class LeastConnBalancer extends BalancerBase {
     constructor(capacity: number, eligible: Uint8Array, inflight: Uint32Array, opts?: TieOptions | null);
     /** The eligible node with the fewest in-flight requests, or `PICK_NONE`. O(cap). */
     pick(): number;
-    /** Snapshot: plus the total in flight, the tie mode (1.2.0) and the tie cursor (-1 = not applicable in 'random' mode). */
+    /** Snapshot: plus the total in flight, the tie mode (1.2.0) and the tie cursor (in [0, capacity); -1 = not applicable in 'random' mode). */
     describe(): BalancerDescription & { strategy: 'LeastConn'; inflight: number; ties: 'rotate' | 'random'; tieCursor: number };
 }
 
@@ -286,7 +306,7 @@ export class SedBalancer extends BalancerBase {
      * @throws RangeError (`LITE_PICK_INDEX`) on a non-number (BigInt / Symbol included), non-integer or out-of-range `i`.
      */
     weightOf(i: number): number;
-    /** Snapshot: plus the total in flight, the weights (a copy), the tie mode (1.2.0) and the tie cursor (-1 in 'random' mode). */
+    /** Snapshot: plus the total in flight, the weights (a copy), the tie mode (1.2.0) and the tie cursor (in [0, capacity); -1 in 'random' mode). */
     describe(): BalancerDescription & { strategy: 'SED'; inflight: number; weights: number[]; ties: 'rotate' | 'random'; tieCursor: number };
 }
 
@@ -315,7 +335,7 @@ export class NqBalancer extends BalancerBase {
      * @throws RangeError (`LITE_PICK_INDEX`) on a non-number (BigInt / Symbol included), non-integer or out-of-range `i`.
      */
     weightOf(i: number): number;
-    /** Snapshot: plus the total in flight, the weights (a copy), the tie mode (1.2.0) and the tie cursor (-1 in 'random' mode). */
+    /** Snapshot: plus the total in flight, the weights (a copy), the tie mode (1.2.0) and the tie cursor (in [0, capacity); -1 in 'random' mode). */
     describe(): BalancerDescription & { strategy: 'NQ'; inflight: number; weights: number[]; ties: 'rotate' | 'random'; tieCursor: number };
 }
 
@@ -437,7 +457,10 @@ export class ConsistentHashBalancer extends BalancerBase {
     constructor(capacity: number, eligible: Uint8Array, weights?: Uint32Array | null, m?: number, seed?: number);
     /** The Maglev table size M (prime). */
     readonly tableSize: number;
-    /** Cold path: reconfigure backend `i`'s weight (uint32) and rebuild the table. */
+    /**
+     * Cold path: reconfigure backend `i`'s weight (uint32) and rebuild the table.
+     * @throws RangeError (`LITE_PICK_WEIGHT`) on a `w` that is not a uint32 number (a non-number is never coerced).
+     */
     setWeight(i: number, w: number): void;
     /**
      * Cold, read-only (1.2.0): endpoint `i`'s weight -- the balancer-owned copy the table routes on (BoundedLoad inherits it).
@@ -565,7 +588,10 @@ export class WeightedRandomBalancer extends BalancerBase {
      * @param seed deterministic PRNG seed (default 0x9e3779b9); reproducible benches.
      */
     constructor(capacity: number, eligible: Uint8Array, weights: Uint32Array, seed?: number);
-    /** Cold path: reconfigure endpoint `i`'s weight (uint32) and rebuild the alias table. */
+    /**
+     * Cold path: reconfigure endpoint `i`'s weight (uint32) and rebuild the alias table.
+     * @throws RangeError (`LITE_PICK_WEIGHT`) on a `w` that is not a uint32 number (a non-number is never coerced).
+     */
     setWeight(i: number, w: number): void;
     /**
      * Cold, read-only (1.2.0): endpoint `i`'s weight -- the live caller-owned `weights[i]`. The alias table routes on the last build.

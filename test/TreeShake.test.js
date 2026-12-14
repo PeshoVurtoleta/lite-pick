@@ -8,7 +8,8 @@
  * the only bundler tested; rollup / webpack / terser and `minify: true` are NOT covered.
  *
  * What it pins (rulings 2026-12-07 / 2026-12-08: shapes R1-Bs + R2-B; probe: esbuild 0.28.2,
- * node v26.8.2, darwin arm64; ruled-build rows measured from the reference files, HEAD 77ba67b + the two ruled diffs):
+ * node v26.8.2, darwin arm64; ruled-build rows measured from the reference files, HEAD 77ba67b + the two ruled diffs;
+ * the cold validators `_vWeight` / `_vSeed` added to the rows that reach them 2026-12-14, Pick.js sha256 1d08d385):
  *   S1  for EVERY export K of Pick.js (21) and Pool.js (6), the bundle of
  *       `import { K } from '<file>'; globalThis.__keep = [K];` declares at top level EXACTLY
  *       K + CLOSURE[K] + RESIDUE[K] -- the literal ROWS table below, typed in from the probe, never derived from
@@ -123,7 +124,8 @@ const POOL_IMPORTS = ['CODES', 'PICK_NONE', 'VERSION'];
 const PICK_DECLS = {
     VERSION: 'var', PICK_NONE: 'var', STAT_FALLBACK_SCANS: 'var', STAT_REBUILDS: 'var', STAT_DISPLACED: 'var',
     STAT_COUNT: 'var', CODES: 'var', _INSPECT: 'var', _STATS_SCRATCH: 'var', _scratch: 'function', _err: 'function', _sum: 'function',
-    _kthEligible: 'function', Prng: 'class', _vIdx: 'function', BalancerBase: 'class', RoundRobinBalancer: 'class',
+    _kthEligible: 'function', _vWeight: 'function', _vSeed: 'function', Prng: 'class', _vIdx: 'function',
+    BalancerBase: 'class', RoundRobinBalancer: 'class',
     SmoothWRRBalancer: 'class', P2cBalancer: 'class', _TIE_MODES: 'var', _TIE_KEYS: 'var', _lev: 'function',
     _tieOpts: 'function', LeastConnBalancer: 'class', SedBalancer: 'class', NQ_IDLE_TRIES: 'var', NqBalancer: 'class',
     PeakEwmaBalancer: 'class', CH_DEFAULT_M: 'var', CH_PROBE_LIMIT: 'var', chMix32: 'function', chIsPrime: 'function',
@@ -163,7 +165,8 @@ const ROWS = [
         entry: 'Pick.js', k: 'BoundedLoadBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
             '_err', '_sum', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', 'CH_DEFAULT_M', 'CH_PROBE_LIMIT',
-            'chMix32', 'chIsPrime', 'ConsistentHashBalancer'],
+            'chMix32', 'chIsPrime', 'ConsistentHashBalancer',
+            '_vWeight', '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -189,7 +192,8 @@ const ROWS = [
         entry: 'Pick.js', k: 'ConsistentHashBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
             '_err', '_sum', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', 'CH_DEFAULT_M', 'CH_PROBE_LIMIT',
-            'chMix32', 'chIsPrime'],
+            'chMix32', 'chIsPrime',
+            '_vWeight', '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -197,7 +201,8 @@ const ROWS = [
         entry: 'Pick.js', k: 'LeastConnBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
             '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_TIE_MODES', '_TIE_KEYS',
-            '_lev', '_tieOpts'],
+            '_lev', '_tieOpts',
+            '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -205,14 +210,16 @@ const ROWS = [
         entry: 'Pick.js', k: 'NqBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
             '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_TIE_MODES', '_TIE_KEYS',
-            '_lev', '_tieOpts', 'NQ_IDLE_TRIES'],
+            '_lev', '_tieOpts', 'NQ_IDLE_TRIES',
+            '_vSeed'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'P2cBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
-            '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
+            '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH',
+            '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -226,13 +233,14 @@ const ROWS = [
         entry: 'Pick.js', k: 'PeakEwmaBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
             '_err', '_sum', '_kthEligible', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH',
-            'P2cBalancer'],
+            'P2cBalancer',
+            '_vSeed'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'Prng',
-        closure: [],
+        closure: ['_err', '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -271,14 +279,16 @@ const ROWS = [
         entry: 'Pick.js', k: 'SedBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
             '_err', '_sum', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH', '_TIE_MODES', '_TIE_KEYS',
-            '_lev', '_tieOpts'],
+            '_lev', '_tieOpts',
+            '_vSeed'],
         r1: [],
         r2: [],
     },
     {
         entry: 'Pick.js', k: 'SmoothWRRBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
-            '_err', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
+            '_err', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH',
+            '_vWeight'],
         r1: [],
         r2: [],
     },
@@ -291,7 +301,8 @@ const ROWS = [
     {
         entry: 'Pick.js', k: 'WeightedRandomBalancer',
         closure: ['PICK_NONE', 'STAT_FALLBACK_SCANS', 'STAT_REBUILDS', 'STAT_DISPLACED', 'STAT_COUNT', '_INSPECT',
-            '_err', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH'],
+            '_err', 'Prng', '_vIdx', 'BalancerBase', '_scratch', '_STATS_SCRATCH',
+            '_vWeight', '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -343,7 +354,7 @@ const ROWS = [
 const ALL = {
     'Pick.js': {
         closure: ['_scratch', '_STATS_SCRATCH', '_INSPECT', '_err', '_sum', '_kthEligible', '_vIdx', '_TIE_MODES',
-            '_TIE_KEYS', '_lev', '_tieOpts', 'NQ_IDLE_TRIES', 'chMix32', 'chIsPrime'],
+            '_TIE_KEYS', '_lev', '_tieOpts', 'NQ_IDLE_TRIES', 'chMix32', 'chIsPrime', '_vWeight', '_vSeed'],
         r1: [],
         r2: [],
     },
@@ -640,10 +651,10 @@ describe('TreeShake pins and source (no esbuild needed) -- ' + SRC_DIR, () => {
         }
     });
 
-    test('source: every module-level declaration is pinned with its kind, and nothing else (35 + 23)', () => {
+    test('source: every module-level declaration is pinned with its kind, and nothing else (37 + 23)', () => {
         assert.deepEqual(sourceDecls(SRC_TEXT['Pick.js']), PICK_DECLS);
         assert.deepEqual(sourceDecls(SRC_TEXT['Pool.js']), POOL_DECLS);
-        assert.equal(Object.keys(PICK_DECLS).length, 35);
+        assert.equal(Object.keys(PICK_DECLS).length, 37);
         assert.equal(Object.keys(POOL_DECLS).length, 23);
     });
 
@@ -772,7 +783,9 @@ describe('TreeShake controls (must-fail inputs through the same verdict)', () =>
     test('control (c1): a planted top-level side effect naming an export -> top-level residue + new residue', { skip: INSTALL_SKIP }, () => {
         const fx = fixture('fx-c1', { 'Pick.js': SRC_TEXT['Pick.js'] + '\nglobalThis.__x = Prng;\n' }, false);
         const probs = shakeProblems({ built: build(namedEntry(join(fx, 'Pick.js'), ['RoundRobinBalancer'])), want: wantOf(findRow(RR)) });
-        assert.deepEqual(probs, ['top-level residue: globalThis.__x = Prng;', 'new residue: unexpected top-level declaration Prng']);
+        // Prng brings its own closure with it: `_vSeed` is new to this bundle, `_err` is already in the row's closure
+        assert.deepEqual(probs, ['top-level residue: globalThis.__x = Prng;', 'new residue: unexpected top-level declaration _vSeed',
+            'new residue: unexpected top-level declaration Prng']);
     });
 
     test('control (c2): a planted top-level side effect naming no export -> top-level residue', { skip: INSTALL_SKIP }, () => {

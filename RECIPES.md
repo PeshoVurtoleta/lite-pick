@@ -61,9 +61,10 @@ send(endpoints[i]);
 
 ## 3. Wire health -> eligibility (the bitmap)
 
-Eligibility is a `Uint8Array` (1 = pickable, 0 = down). A health checker, a circuit
-breaker, or `@zakkster/lite-di-health` decides who is up; the balancer reads that state
-through `pick()`. Flip a node **only** through `setEligible`:
+Eligibility is a `Uint8Array` (1 = pickable, 0 = down; any non-zero byte counts as up, and
+`setEligible` writes only 0 or 1). A health checker, a circuit breaker, or
+`@zakkster/lite-di-health` decides who is up; the balancer reads that state through `pick()`. Flip a
+node **only** through `setEligible`:
 
 ```js
 lb.setEligible(2, false);        // COLD path; idempotent; keeps `live` exact
@@ -73,7 +74,8 @@ lb.isEligible(2);                // -> boolean, HOT, out-of-range / non-integer 
 ```
 
 - **`setEligible()` is the only supported writer.** It flips the byte AND keeps the
-  balancer's cached `live` count (and SmoothWRR's eligible-weight total) exact in
+  balancer's cached `live` count (and SmoothWRR's eligible-weight total: exact below 2^53, the
+  ascending Float64 sum recounted in O(cap) per change at or above it) in
   lockstep. A DIRECT write to the array (`eligible[2] = 0`) desyncs that cache: `pick()`
   then reads a stale `live`, which can fail closed on a pool that is actually up, or
   destroy weight ratios and funnel 100% of traffic to one node. Have your health source
@@ -177,7 +179,9 @@ eligible, weight > 0 backends (1.2.0: stable per key and different per attempt f
 per-Pool sequence otherwise). It stops -- surfacing
 the last error -- as soon as no untried eligible positive-weight endpoint remains, so a 1-node pool with
 `tries: 3` makes exactly **one** attempt (Pool owns spatial failover, never temporal
-retry against the same node).
+retry against the same node). `tries` is the max number of distinct-endpoint attempts: `Infinity` or
+any value above 2^31 - 1 means every endpoint; NaN, 0 and negative count as 1; a fraction is
+truncated.
 
 ```js
 const body = await pool.run(
@@ -599,9 +603,11 @@ setInterval(() => {                            // your metrics tick -- the libra
 app.get('/admin/lb', (req, res) => res.json(lb.describe()));   // JSON-safe snapshot
 ```
 
-- `STAT_DISPLACED` rising means keys are leaving their home backend (ConsistentHash: the home is
-  down; BoundedLoad: also over cap). `STAT_FALLBACK_SCANS` rising means the pool is mostly down
-  (each one is an O(cap) or O(M) scan). Picks and `PICK_NONE` are not counted -- you see those.
+- `STAT_DISPLACED` rising means keys are not getting their home slot's backend (ConsistentHash: the
+  home is down; BoundedLoad: also home over cap with an eligible under-cap backend in the probe
+  window -- an over-cap home returned anyway, because no eligible backend in the window is under
+  cap, is not counted). `STAT_FALLBACK_SCANS` rising means the pool is mostly down (each one is an
+  O(cap) or O(M) scan). Picks and `PICK_NONE` are not counted -- you see those.
 - Match errors on `e.code` (`LITE_PICK_INDEX`, `LITE_PICK_ARRAY`, ...), never on the message.
 - Trace each request through `/pool` with `node:diagnostics_channel` (Node >= 20.16 / 22.3):
 

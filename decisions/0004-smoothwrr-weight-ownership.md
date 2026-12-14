@@ -60,3 +60,11 @@ ALGORITHM state (per-endpoint smoothing accumulators), so three forks had to be 
   complexity flag ('linear') and asserts flat WORK RATE (ops/ms * n), not flat throughput.
 - No lite-o1 peer yet -- weights are a plain Uint32Array; the first optional peer still
   arrives at M3 (P2C, lite-o1 RandomSet). `peerDependencies` stays empty.
+
+## Amendment 2026-12-14 (unreleased): the eligible-weight total is exact only below 2^53
+
+Fork 1 says cold `setWeight` keeps the maintained total "exact". That holds while the sum stays below 2^53. At or
+above 2^53 the total is the ascending Float64 sum of the eligible weights, and `setWeight` / `setEligible` recount it
+in O(cap) per change; `assertConsistent` and `describe().eligibleWeight` use the same sum, so the three agree.
+`pick()` is unchanged. A non-number weight throws RangeError `LITE_PICK_WEIGHT` and is never coerced. Found by the
+2026-12-11 audit; the weights contract (caller array, cold `setWeight`, sole writer) is unchanged.

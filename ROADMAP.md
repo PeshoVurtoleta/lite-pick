@@ -366,6 +366,7 @@ the code fix; each open item still wants its own pass.
 | Item | What | Why not in a minor |
 | --- | --- | --- |
 | CH / BL hard `M <= 2^24` cap | ConsistentHash / BoundedLoad reject `M > 2^24` (16777216) with `RangeError` / `LITE_PICK_OPTION` and a did-you-mean naming 16777213 (the largest prime `<= 2^24`), before the primality test and any allocation -- a catchable error, never a multi-GB typed array (packaging law). | 1.1.1 documented `M` valid up to `2^31 - 1` (K9); rejecting an `M` it accepted is a breaking change (SemVer). Until 2.0, `M <= 2^24` is a recommendation. |
+| Strict `tries` | `Pool.run` / `liteQueryFetcher` reject a `tries` that is NaN, 0, negative or fractional with a coded error instead of counting it as 1 / truncating it. | Maintainer ruling 2026-12-14: 1.x keeps the lenient reading (documented exactly: NaN / 0 / negative count as 1, a fraction is truncated), because rejecting input a minor accepted breaks callers (SemVer). |
 | `Eligibility` value object | The shared eligibility unit (audit 2026-09-26 RECOMMENDATIONS section 3.1; ADR 0001, amended 1.0.1). | A breaking change deferred to 2.0 since 1.0.1 (CHANGELOG [1.0.1]). |
 
 ## 5. THE CAPSTONE (north-star, user 2026-09-23) -- a served, FUNCTIONING load-balancing system

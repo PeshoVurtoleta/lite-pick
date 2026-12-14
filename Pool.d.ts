@@ -101,6 +101,8 @@ export interface RunOptions {
      * 8 times) while the strategy repeats a tried endpoint, then makes one weighted choice among the
      * untried, eligible, positive-weight endpoints -- targeted by (key, attempt) for a keyed run (stable per
      * key), by a per-Pool sequence otherwise. No candidate left -> the run rejects with the last error.
+     * Infinity or any value above 2^31 - 1 means every endpoint; NaN, 0 and negative count as 1; a fraction is
+     * truncated (2.5 -> 2).
      */
     tries?: number;
     /**
@@ -145,6 +147,8 @@ export class Pool {
     /**
      * @param balancer a lite-pick strategy (or duck-compatible) with `pick()`, `capacity`, `live`.
      * @param inflight the SAME caller-owned in-flight view the balancer reads (length >= capacity).
+     * @throws TypeError (`LITE_PICK_ARGUMENT`) on a structurally invalid balancer; RangeError (`LITE_PICK_ARRAY`)
+     *   on a bad `inflight`; RangeError (`LITE_PICK_ARGUMENT`) on a `balancer.capacity` that is not an integer >= 1.
      */
     constructor(balancer: Balancer, inflight: Uint32Array);
     /** The wrapped balancer. */
@@ -191,7 +195,10 @@ export interface FetcherContext {
 
 /** Options for `liteQueryFetcher`. */
 export interface FetcherOptions {
-    /** Spatial failover attempts across the pool (default 1). */
+    /**
+     * Max distinct-endpoint attempts across the pool (default 1), forwarded to `pool.run`: Infinity or any value
+     * above 2^31 - 1 means every endpoint; NaN, 0 and negative count as 1; a fraction is truncated.
+     */
     tries?: number;
     /** A nanosecond clock forwarded to a latency-aware balancer (PeakEWMA); otherwise inert. */
     clock?: () => number;

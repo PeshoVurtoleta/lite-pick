@@ -1,7 +1,8 @@
 // lite-utils-run.mjs -- run one script of the exact-pinned devDependency @zakkster/lite-utils 1.4.2
 // (LU-1), fail closed. Behind `npm run inline-budget-diff / bytecode-budget / deopt-diff / shape-diff /
 // code-size-diff / import-audit` (LU-4). This is the suite runner: LiteArena's test/tools/lite-utils-run.mjs
-// with this header and the NOT_WIRED reasons adapted for lite-pick (LU-3); the logic is unchanged.
+// with this header and the NOT_WIRED reasons adapted for lite-pick (LU-3); one change to the logic: reap()
+// re-sends SIGKILL on every poll (below).
 // Test tooling only: not shipped.
 //
 //   node test/tools/lite-utils-run.mjs FILE [ARGS...]    run `bash <script> ARGS...`
@@ -130,13 +131,13 @@ function finish(status, signal, err) {
     process.exitCode = code;
 }
 
-// After a stop signal: the script is gone; SIGKILL what is left of its group, wait (bounded) until
-// the group no longer exists, then exit 2.
+// After a stop signal: the script is gone; SIGKILL what is left of its group until the group no longer
+// exists (bounded), then exit 2. Every poll sends SIGKILL again: a process forked while the first one was
+// being delivered can miss it, and probing with signal 0 would only watch that process live on.
 function reap(status, signal) {
-    killGroup('SIGKILL');
     const t0 = Date.now();
     const poll = () => {
-        if (killGroup(0) && Date.now() - t0 < REAP_MS) { setTimeout(poll, 20); return; }
+        if (killGroup('SIGKILL') && Date.now() - t0 < REAP_MS) { setTimeout(poll, 20); return; }
         finish(status, signal, '');
     };
     poll();

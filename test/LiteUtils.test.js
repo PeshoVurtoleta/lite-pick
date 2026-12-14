@@ -268,9 +268,12 @@ describe('wrapper lite-utils-run.mjs (LU-3)', { skip: posix }, () => {
         assert.equal(r.status, 0, r.stderr);
         assert.equal(r.stdout, '[a b]\n[]\n[say "hi"]\n[it\'s]\n');
     });
-    test('SIGTERM to the wrapper: exit 2 and the child process group is gone', async () => {
-        const root = stubRoot({ scripts: { 'deopt-diff.sh': '( trap "" TERM; sleep 60 ) &\necho $$\nwait\n' } });
-        const child = spawn(process.execPath, [join(root, 'test', 'tools', 'lite-utils-run.mjs'), 'deopt-diff.sh'],
+    // SIGTERM the wrapper once its script runs: exit 2, and no process of the script's group is left. nodeArgs go
+    // before the wrapper path. Returns the wrapper's stderr. The pid (in a subshell $$ is still the script's = the
+    // group id) is printed AFTER the trap is set, so a process that ignores SIGTERM is in the group at the signal.
+    async function stopRow(nodeArgs) {
+        const root = stubRoot({ scripts: { 'deopt-diff.sh': '( trap "" TERM; echo $$; sleep 60 ) &\nwait\n' } });
+        const child = spawn(process.execPath, [...nodeArgs, join(root, 'test', 'tools', 'lite-utils-run.mjs'), 'deopt-diff.sh'],
             { env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
         let out = '', err = '', pgid = 0;
         child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
@@ -287,11 +290,27 @@ describe('wrapper lite-utils-run.mjs (LU-3)', { skip: posix }, () => {
             assert.equal(c.s, 2, err);
             assert.match(err, /lite-utils-run: deopt-diff\.sh stopped: this wrapper got SIGTERM/);
             assert.throws(() => process.kill(-pgid, 0), (e) => e.code === 'ESRCH');
+            return err;
         } finally {
             clearTimeout(timer);
             child.kill('SIGKILL');
             if (pgid > 1) { try { process.kill(-pgid, 'SIGKILL'); } catch { /* gone */ } }
         }
+    }
+    test('SIGTERM to the wrapper: exit 2 and the child process group is gone', async () => { await stopRow([]); });
+    // A process forked while the group SIGKILL is being delivered can miss it (CI run 49199320812, node 24 / macOS).
+    // Made certain here: a preload drops the wrapper's FIRST group SIGKILL, so only a repeated one empties the group
+    // (the runner's 3 s grace-timer SIGKILL comes too late: it waits at most 2 s for the group).
+    test('SIGTERM to the wrapper, first group SIGKILL missed: it is sent again and the group is gone', async () => {
+        const pre = join(tmp('lu-pre-'), 'drop-first-kill.cjs');
+        writeFileSync(pre, `const kill = process.kill.bind(process);
+let dropped = false;
+process.kill = (pid, sig) => {
+    if (!dropped && pid < 0 && sig === 'SIGKILL') { dropped = true; process.stderr.write('DROPPED\\n'); return true; }
+    return kill(pid, sig);
+};
+`);
+        assert.match(await stopRow(['--require', pre]), /^DROPPED$/m);
     });
 });
 

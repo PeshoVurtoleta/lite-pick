@@ -8,6 +8,11 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
 
 A bug-fix release: no new API. One input is newly rejected (`new Pool()` with a bad `capacity`, under Changed).
 
+**Release gate (decisions/0017 Amendment 4):** soak-ab run 49203776605, commit 3714bd1, release mode, published 1.2.1
+vs the 1.2.2 candidate, K = 16, 16/16 valid rounds: **PASS 20/20** (T = 0.05, R = 0.15, alpha = 0.05). Worst upper
+bounds LeastConn dense sU +0.0385 (s +0.0114) and ConsistentHash dense sU +0.0354 (s +0.0130); every other lane
+sU <= +0.0306. No lane near T.
+
 Found by the 2026-12-11 audit, except the `clock()` item, which was found while fixing the others. Pick.js and
 Pool.js change; the exact rules are written into README, llms.txt, RECIPES and ADRs 0004 / 0007 / 0015.
 

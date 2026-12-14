@@ -162,3 +162,19 @@ rule, K and the windows were not moved.
 Order: this verdict did not gate the publish. The run was dispatched at 01:47:18Z; the registry lists 1.2.1 as
 published at 01:50:03Z, and the v1.2.1 tag was pushed before the run finished at 02:02:03Z. Like 1.1.1's
 (Amendment 1), this is a post-publish record of a PASS; a FAIL would have needed a follow-up release.
+
+## Amendment 4 (2026-12-14): 1.2.2 release gate -- PASS
+
+soak-ab run 49203776605 (workflow_dispatch, mode = release, ubuntu-latest, Node 22.23.3), commit 3714bd1 (the 1.2.2
+version commit; Pick.js sha256 43e86b38c41f), K = 16, published 1.2.1 vs the 1.2.2 candidate: **PASS 20/20**, 16/16
+valid rounds, 10 lanes x {dense, sparse} (T = 0.05, R = 0.15, alpha = 0.05, Holm over 20). The job ran 03:13:12Z ->
+03:24:35Z (11 min 23 s).
+
+Worst upper bounds: LeastConn dense sU +0.0385 (s +0.0114, cvA/B 4.00% / 4.74%), ConsistentHash dense sU +0.0354
+(s +0.0130, cvA/B 3.22% / 5.45%) and P2C dense sU +0.0306 (s +0.0020, cvA/B 6.65% / 4.19%); every other lane
+sU <= +0.0279. Over all 20 comparisons s is in [-0.0171, +0.0130] and no interval lies wholly below 0, so no speed
+change is claimed in either direction. The lanes whose pick code changed (BoundedLoad): s -0.0048 dense, +0.0011 sparse.
+Nothing near T; no ab-accept.json entry. The decision rule, K and the windows were not moved.
+
+Order: this verdict came before the v1.2.2 tag and the publish. The commit that adds this record changes only this file
+and CHANGELOG.md; the code it ships is the code that was measured.

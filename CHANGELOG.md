@@ -4,7 +4,9 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.2] - 2026-12-14
+
+A bug-fix release: no new API. One input is newly rejected (`new Pool()` with a bad `capacity`, under Changed).
 
 Found by the 2026-12-11 audit, except the `clock()` item, which was found while fixing the others. Pick.js and
 Pool.js change; the exact rules are written into README, llms.txt, RECIPES and ADRs 0004 / 0007 / 0015.
@@ -49,6 +51,10 @@ Pool.js change; the exact rules are written into README, llms.txt, RECIPES and A
   kept-behaviour rows, named `K-`). The BoundedLoad `_pickSlot` bytecode-length pin in `test/PickBytecode.test.js`
   moves 275 -> 306 (limit 460, Node v26.8.2). Pool attempt-0 allocation is unchanged (850.1 B/run over the L1 lane,
   ceiling 858.1, v26.8.2).
+- **`test/tools/lite-utils-run.mjs` (test-only, not shipped).** Stopped by a signal, the runner now re-sends SIGKILL
+  until the script's process group is gone (for at most 2 s). It sent it once, and a process forked meanwhile could
+  survive: CI run 49199320812 failed on it (Node 24 / macOS), and a local stress left one alive in 17 of 1200 stops (0
+  of 1200 after; Node v26.8.2, macOS). New row in `test/LiteUtils.test.js`.
 
 ## [1.2.1] - 2026-12-11
 

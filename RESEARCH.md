@@ -585,3 +585,23 @@ selection-kernel identity, the balance-quality anchor, the strategy roster with 
 sibling-composition seams (lite-di-health, lite-o1, lite-lru, lite-logn, lite-query, lite-await), a reference
 P2C implementation, and the integration story. Internal document; fold the user's notes in as authoritative
 at planning time.*
+
+---
+
+## 12. Outside-repo intake for R-ARGMIN and R-LCTREE (2026-12-13) -- two additions, one negative
+
+Sources: https://github.com/sslotin/amh-code (NO licence file: ideas and citation only, never copy its code) and
+https://github.com/indy256/codelibrary (Unlicense, public domain). Read 2026-12-13 over the GitHub API by the parent
+orchestrator. Full note + evidence (local, outside this repo): `../Research/outside-repos-2026-12-13/`. NOT reviewed, NOT
+ruled; every item is a lead. Nothing shipped changes.
+
+- **R-ARGMIN, a data shape to add: strictly decreasing load.** Every node is then a new minimum (amh-code's `argmin` has a build
+  for it). On random load the minimum changes only about ln(n) times, which flatters a scan that branches on "new minimum".
+  Run both shapes before choosing a kernel.
+- **R-ARGMIN, a third arm: block minimum, then re-scan one block.** Take the minimum per block and locate the index only inside
+  the winning block, instead of the full second pass of arm (a). Expected to gain nothing at cap 64 (unmeasured).
+- **Vary the load between picks.** A standalone probe on this host (lite-ab-gate RESEARCH 2.1, PRELIMINARY) read the same branchy
+  loop at 0.43-0.45 ns per element on 64 repeated inputs and 2.11-2.16 on 262,144. A pool that never changes between
+  picks would time a scan whose branches are memorized.
+- **R-LCTREE: no layout to borrow.** Neither repo has a min + count tree. amh-code's wide tree does prefix sums only, and its
+  README lists range-minimum as not yet written.

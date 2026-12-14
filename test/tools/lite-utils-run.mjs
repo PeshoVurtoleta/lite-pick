@@ -1,8 +1,7 @@
 // lite-utils-run.mjs -- run one script of the exact-pinned devDependency @zakkster/lite-utils 1.4.2
 // (LU-1), fail closed. Behind `npm run inline-budget-diff / bytecode-budget / deopt-diff / shape-diff /
 // code-size-diff / import-audit` (LU-4). This is the suite runner: LiteArena's test/tools/lite-utils-run.mjs
-// with this header and the NOT_WIRED reasons adapted for lite-pick (LU-3); one change to the logic: reap()
-// re-sends SIGKILL on every poll (below).
+// with this header and the NOT_WIRED reasons adapted for lite-pick (LU-3).
 // Test tooling only: not shipped.
 //
 //   node test/tools/lite-utils-run.mjs FILE [ARGS...]    run `bash <script> ARGS...`
@@ -47,9 +46,10 @@ let stopping = '';
 let finished = false;
 
 function say(msg) { process.stderr.write('lite-utils-run: ' + msg + '\n'); }
+// true = the group still exists. Only ESRCH means it is gone: macOS answers EPERM while only zombies are left.
 function killGroup(sig) {
     if (child === null || !(child.pid > 0)) return false;
-    try { process.kill(-child.pid, sig); return true; } catch { return false; }
+    try { process.kill(-child.pid, sig); return true; } catch (e) { return e.code !== 'ESRCH'; }
 }
 // Exit 2 at once (nothing is running, or the uncaught-error path).
 function die(msg) {

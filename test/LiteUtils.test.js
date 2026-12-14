@@ -299,14 +299,19 @@ describe('wrapper lite-utils-run.mjs (LU-3)', { skip: posix }, () => {
     }
     test('SIGTERM to the wrapper: exit 2 and the child process group is gone', async () => { await stopRow([]); });
     // A process forked while the group SIGKILL is being delivered can miss it (CI run 49199320812, node 24 / macOS).
-    // Made certain here: a preload drops the wrapper's FIRST group SIGKILL, so only a repeated one empties the group
+    // Made certain here: a preload drops the wrapper's FIRST group SIGKILL and throws EPERM for it (macOS answers EPERM for
+    // a group of zombies only; it does not mean the group is gone), so only a repeated one empties the group
     // (the runner's 3 s grace-timer SIGKILL comes too late: it waits at most 2 s for the group).
     test('SIGTERM to the wrapper, first group SIGKILL missed: it is sent again and the group is gone', async () => {
         const pre = join(tmp('lu-pre-'), 'drop-first-kill.cjs');
         writeFileSync(pre, `const kill = process.kill.bind(process);
 let dropped = false;
 process.kill = (pid, sig) => {
-    if (!dropped && pid < 0 && sig === 'SIGKILL') { dropped = true; process.stderr.write('DROPPED\\n'); return true; }
+    if (!dropped && pid < 0 && sig === 'SIGKILL') {
+        dropped = true;
+        process.stderr.write('DROPPED\\n');
+        throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    }
     return kill(pid, sig);
 };
 `);

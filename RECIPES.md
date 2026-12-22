@@ -576,6 +576,11 @@ None is required; the kernel runs over raw TypedArrays with nothing installed.
   ~1.1-2.8x, SED ~1.2-2.1x, NQ 1.24x all-busy, about equal all-idle, up to ~9.3x when only some nodes are idle -- a
   large ratio on a small base, since `'rotate'` finds an idle node in a few ns there; one host, not a law;
   [research section 8](./research/1.2.0-phase2-ties-failover.md#8-opt-in-cost-measured-2026-12-08)).
+- **What Pool's clock measures.** Given `opts.clock`, `/pool` reads `clock()` before it dispatches `fn`, and with a
+  latency balancer (PeakEWMA) again when `fn`'s promise settles; on success `inflight[i]` is released at that same
+  settle. A bare `return fetch(url)` resolves at the response HEADERS, so the rtt is time-to-headers and the node
+  looks free while the body still streams. Read the body inside `fn`
+  (`const r = await fetch(url); return await r.arrayBuffer();`) so the clock and `inflight` cover the transfer.
 - **lite-pick is not a proxy** -- it returns an index; you own transport, retries/backoff
   (temporal), health checking, and the socket.
 
@@ -673,6 +678,124 @@ function pick() {
   weight change ~12-22 ns. WeightedRandom picks in ~16 ns but rebuilds in ~10-17 us. So the tree wins
   when weights change more often than about once per 200 picks; the crossover moves with pool size,
   because the rebuild is O(cap).
+
+---
+
+## 18. Several workers, one pool -- stale in-flight counters
+
+A load-aware balancer is only as good as the `inflight` array it reads. With several dispatchers (a worker per
+core, one Node process each, or a periodic sync of a shared table) the array each one reads is not always the live
+truth. This section is what a model measured; it gates nothing.
+
+The two failure shapes:
+
+- **Per-worker counts.** Each dispatcher counts only its own requests. Every worker sees a fair slice of the load, but
+  never the other workers' requests on the same backend.
+- **A stale SHARED copy.** All workers read one copy of the true counts that is refreshed every k ticks. Between
+  refreshes every worker sees the same "least" node and sends its whole burst there (herding).
+
+Each balancer keeps its OWN eligibility bytes: never share one `eligible` array between two balancers (the second
+one's cached live count goes stale -> `LITE_PICK_INCONSISTENT`; `assertConsistent()` throws it, recipe 16).
+
+Model: 8 FIFO backends, each completing a request with probability 0.5 per tick; Poisson arrivals at load 0.9
+(3.6 per tick), spread over 4 workers, one balancer per worker. p99 = the 99th percentile over ticks of the longest
+queue; latency = mean ticks in system (Little). Each cell: median of 5 seeds, then [min..max over the seeds].
+
+| counts each worker reads | strategy | p99 longest queue | mean latency, ticks |
+| --- | --- | --- | --- |
+| exact (one shared live table) | LeastConn | 5 [5..6] | 3.43 [3.31..3.46] |
+| exact (one shared live table) | LeastConn, ties 'random' | 5 [5..6] | 3.43 [3.32..3.47] |
+| exact (one shared live table) | P2C | 7 [7..7] | 4.83 [4.71..4.87] |
+| per-worker (own requests only) | LeastConn | 7 [7..7] | 5.01 [4.89..5.04] |
+| per-worker (own requests only) | LeastConn, ties 'random' | 7 [7..7] | 5.00 [4.89..5.02] |
+| per-worker (own requests only) | P2C | 10 [9..10] | 6.11 [5.98..6.18] |
+| shared copy, refreshed every tick | LeastConn | 9 [9..9] | 4.35 [4.25..4.39] |
+| shared copy, refreshed every tick | LeastConn, ties 'random' | 9 [9..9] | 4.40 [4.27..4.43] |
+| shared copy, refreshed every tick | P2C | 8 [7..8] | 5.06 [4.92..5.10] |
+| shared copy, refreshed every 10 ticks | LeastConn | 44 [44..45] | 22.64 [21.86..22.68] |
+| shared copy, refreshed every 10 ticks | LeastConn, ties 'random' | 44 [44..45] | 22.69 [22.25..22.76] |
+| shared copy, refreshed every 10 ticks | P2C | 13 [13..13] | 7.59 [7.41..7.68] |
+
+RoundRobin, which reads no counts, is the same in every row: p99 22 [20..22], latency 7.67 [7.40..7.94].
+
+What the table says:
+
+- **A shared copy that lags is the dangerous case.** Refreshed every 10 ticks (5 mean service times), every worker
+  herds onto the same least node: LeastConn's p99 queue goes from 5 (exact) to 44, and its latency from 3.43 to 22.64.
+  Worse than RoundRobin on both.
+- **`ties: 'random'` does not help.** The herd is not a tie problem: the stale copy names one node as least, so the
+  workers agree before any tie-break matters. Measured: 44 and 22.69 with it, 44 and 22.64 without.
+- **P2C degrades gently.** It compares only two random nodes, so a stale copy cannot send every worker to one node:
+  p99 13 and latency 7.59 on the 10-tick copy.
+- **With per-worker counts LeastConn stays ahead of P2C** in this model (p99 7 vs 10, latency 5.01 vs 6.11).
+
+Rule: **P2C when the counts you read are a stale shared copy; LeastConn when each process reads its own live
+counts.** P2C is unweighted (weighted P2C is not shipped). Better still, keep one live table per dispatcher process
+and let a single event loop own every `inflight++` / `inflight--` (recipe 6, `/pool`).
+
+Provenance: in-repo seeded simulation (`benchmark/NginxDocs.mjs`, `npm run bench:nginx`), section A, 5 seeds (1..5),
+2026-12-21, node v26.8.2, 5,000 warm-up + 100,000 measured ticks; a model, not NGINX and not real processes.
+Tier: REPORTED; host PRELIMINARY (load1 3.44). Every line after the provenance line is deterministic: re-run
+`npm run bench:nginx`.
+
+---
+
+## 19. Slow start -- ramp a recovered backend back in
+
+Sending a just-recovered backend its full share at once can knock it over again. A slow start has two owners, in order:
+
+1. **The breaker dwell flips eligibility first** (`decisions/0002` section 1): `setEligible(i, true)` only after the
+   recovery check has held for the dwell time.
+2. **ONE controller then ramps the weight** with `setWeight(i, w)`, a little each step, until it reaches the nominal
+   weight. Never two controllers writing weights; `setWeight` is the sole writer.
+
+**Scale the weights (x100).** The ramp needs integer weights. A node at nominal weight 1 has no step below 1:
+`round(1 x 0.1)` is 0 (never picked), and clamped to 1 it is already the full weight. Measured: at nominal 1, node 0
+stays at 12.50% for every f. At weights x100 the ramp has room.
+
+SmoothWRR, 8 nodes, 10,000 picks after `setWeight(0, w)`; node 0's full share is 12.50%:
+
+| ramp f | weight at x1 | share at x1 | weight at x100 | share at x100 |
+| --- | --- | --- | --- | --- |
+| 0.1 | 1 | 12.50% | 10 | 1.41% |
+| 0.25 | 1 | 12.50% | 25 | 3.45% |
+| 0.5 | 1 | 12.50% | 50 | 6.67% |
+| 1 | 1 | 12.50% | 100 | 12.50% |
+
+With SED closed loop (8 nodes, load 0.5, all rates equal), the share SED gives node 0 is set by the load, not only by
+the weight: at x100 node 0 got 0.00% at f 0.1 and 0.25 (range 0.00..0.00), 0.66% at f 0.5 (0.64..0.68), and 12.47%
+at f 1 (12.42..12.55). A load-aware balancer lets an idle, down-weighted node take almost nothing until its weight
+catches up; at nominal 1 the weight cannot be lowered, so node 0 got 12.47% at every f. SmoothWRR gives the
+weight-proportional share regardless of load.
+
+**Ties rotate.** SED / NQ / LeastConn default ties rotate (recipe 15), so idle picks spread. A hand-written picker
+that breaks ties to the lowest index sends every idle pick to node 0, the recovered node, which is the one that
+should be quiet.
+
+```js
+import { SmoothWRRBalancer } from '@zakkster/lite-pick';
+
+const N = 8, FULL = 100;                       // weights x100, so a node can ramp in 1% steps
+const eligible = new Uint8Array(N).fill(1);
+const weights = new Uint32Array(N);
+const lb = new SmoothWRRBalancer(N, eligible, weights);
+for (let i = 0; i < N; i++) lb.setWeight(i, FULL);
+
+// The ONE owner of node 0's weight: it steps the ramp, nobody else calls setWeight(0, ...).
+for (const f of [0.1, 0.25, 0.5, 1]) {
+    lb.setWeight(0, Math.max(1, Math.round(FULL * f)));
+    let hits = 0;
+    for (let k = 0; k < 10000; k++) if (lb.pick() === 0) hits++;
+    console.log('f=' + f + ' weight=' + weights[0] + ' node 0 share=' + (hits / 100).toFixed(2) + '%');
+}
+```
+
+Output (node v26.8.2): `f=0.1 weight=10 node 0 share=1.41%`, then 3.45%, 6.67% and 12.50% for f 0.25,
+0.5 and 1: the x100 column.
+
+Provenance: in-repo seeded simulation (`benchmark/NginxDocs.mjs`, `npm run bench:nginx`), sections B1 / B2, 5 seeds
+(1..5) for B2, 2026-12-21, node v26.8.2; a model, not NGINX and not real processes. Tier: REPORTED. Re-run:
+`npm run bench:nginx`.
 
 ---
 

@@ -4,6 +4,24 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Docs: NGINX comparison material, semantics only.** RECIPES.md section 18 (several workers, one pool: stale
+  in-flight counters), RECIPES.md section 19 (slow start: ramp a recovered backend back in with `setWeight`), and a
+  "Coming from NGINX? -- the directive map" section in GUIDE.md (with "SED and NQ at low load"). The numbers come
+  from the new in-repo seeded simulation `benchmark/NginxDocs.mjs` (`npm run bench:nginx`; 5 seeds; a model, not
+  NGINX and not real processes; REPORTED tier, gates nothing). NGINX was not run and nothing compares speed with
+  NGINX.
+  RECIPES.md section 15 Gotchas gains the Pool clock note (a bare `fetch()` resolves at the response headers).
+
+### Fixed
+
+- **`test/tools/lite-utils-run.mjs` (test-only, not shipped).** Only ESRCH now means the script's process group is
+  gone. The runner took any error from the group probe as "gone"; macOS answers EPERM while only zombies are left, so
+  the wait could end early.
+
 ## [1.2.2] - 2026-12-14
 
 A bug-fix release: no new API. One input is newly rejected (`new Pool()` with a bad `capacity`, under Changed).

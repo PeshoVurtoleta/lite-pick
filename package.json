@@ -55,6 +55,7 @@
     "bench": "node benchmark/Matrix.mjs",
     "bench:gc": "node --expose-gc benchmark/GcBlastRadius.mjs",
     "bench:fairness": "node benchmark/Fairness.mjs",
+    "bench:nginx": "node benchmark/NginxDocs.mjs",
     "bench:disruption": "node benchmark/Disruption.mjs",
     "bench:report": "node benchmark/Matrix.mjs && node --expose-gc benchmark/Report.mjs",
     "bench:verify": "node benchmark/Report.mjs --verify",

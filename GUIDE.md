@@ -123,6 +123,71 @@ Measured numbers and the full trade-off: RECIPES.md section 9, "Drain vs remove"
   ALB's `weighted_random` + anomaly mitigation is lite-pick's WeightedRandom + BoundedLoad, and NLB's
   flow-hash is ConsistentHash, at the hop AWS never sees.
 
+## Coming from NGINX? -- the directive map
+
+This maps MEANINGS: what each `upstream` directive decides by, and the nearest lite-pick piece. NGINX was not run,
+and nothing here compares speed. Facts are from the nginx docs page (nginx.org, `ngx_http_upstream_module`) and the
+nginx source (`github.com/nginx/nginx`, branch master), read 2026-12-21.
+
+| nginx | what it decides by | nearest lite-pick piece | what differs |
+| --- | --- | --- | --- |
+| (default) | smooth weighted round-robin | `SmoothWRR` | same idea; weights change via `setWeight` |
+| `least_conn` | fewest conns / weight; ties by weighted RR | `SED` (or `LeastConn`) | tie rule below |
+| `random` | one draw by weight | `WeightedRandom` | an O(1) alias table, rebuilt when a weight changes |
+| `random two` | two draws by weight, keeps lower conns / weight | `P2C` | P2C is UNWEIGHTED (weighted not shipped) |
+| `hash key` | CRC32-derived value, weighted list | `ConsistentHash` | Maglev, never modulo; you hash the key |
+| `hash key consistent` | CRC32 ring points; first at or after key | `ConsistentHash` | Maglev table, not a ring |
+| `ip_hash` | first 3 IPv4 octets (all of IPv6) | `ConsistentHash` | you hash the address to an integer |
+| `least_time` | least avg response time + least conns | `PeakEWMA` | cost (inflight+1) x decayed rtt; you feed it |
+| `max_conns` | absolute cap (per worker, no `zone`) | `BoundedLoad` or your wiring | cap is relative to the mean |
+| `max_fails` / `fail_timeout` | failures in a window mark it down | none: breaker + `setEligible` | RECIPES.md 3 |
+| `down` | server is out | `setEligible(i, false)` | hash table unchanged; keys return on mark-up |
+| `backup` | used only when primaries are down | none: do it in your wiring | two balancers, or flip eligibility |
+| `drain` | only sticky-bound requests keep going | `setEligible(i, false)` | keys move too: no sticky exception |
+| `slow_start` | weight ramps from zero to nominal over a time | `setWeight` steps | you own the ramp: RECIPES.md 19 |
+| `zone` | shared memory: every worker sees one set of state | none: do it in your wiring | RECIPES.md 18 |
+
+The rows that need a sentence more:
+
+- **Ties under `least_conn` vs SED / NQ.** nginx compares conns / weight and hands ties to a weighted round-robin
+  pass, so when every server is idle the picks split by weight. lite-pick SED minimizes (inflight+1) / weight, so
+  an idle pick goes to the heaviest node. NQ takes an idle node first and splits idle picks evenly. LeastConn has
+  no weights at all.
+- **Consistent hash and load.** nginx's `hash ... consistent` has no cap relative to the average: a server is skipped
+  only when down, failed or at `max_conns` (nginx docs + source, read 2026-12-21). lite-pick `BoundedLoad` adds
+  that cap, relative to the mean occupancy; `max_conns` is an absolute number.
+- **`ConsistentHash` is Maglev**, a lookup table: adding or removing a node moves about 1/N of the keys; nginx's
+  `ip_hash` is not a ring, so changing the server list remaps clients.
+
+## SED and NQ at low load
+
+When most nodes are idle, a weight has nothing to divide: the question is where idle picks go. In-repo seeded
+simulation (`benchmark/NginxDocs.mjs`, section C, `npm run bench:nginx`), 5 seeds, 2026-12-21, a model, not NGINX and
+not real processes: 8 nodes, weights `[1,1,1,1,4,4,4,4]`, a weight-4 server is 4x faster (rate = 0.1 x weight,
+capacity 2.0 per tick), one dispatcher with exact counts. SmoothWRR is the weight-proportional reference (20% / 80%).
+Each cell: median of 5 seeds [min..max].
+
+| load | strategy | weight-1 group, % of picks | weight-4 group, % of picks | mean latency, ticks |
+| --- | --- | --- | --- | --- |
+| 0.1 | SED | 0.00 [0.00..0.00] | 100.00 [100.00..100.00] | 2.52 [2.51..2.55] |
+| 0.1 | NQ | 49.00 [48.83..49.04] | 51.00 [50.96..51.17] | 6.23 [6.18..6.27] |
+| 0.1 | LeastConn | 49.00 [48.83..49.04] | 51.00 [50.96..51.17] | 6.23 [6.18..6.27] |
+| 0.1 | SmoothWRR | 20.00 [19.99..20.00] | 80.00 [80.00..80.01] | 4.06 [4.04..4.07] |
+| 0.5 | SED | 0.08 [0.07..0.10] | 99.92 [99.90..99.93] | 3.04 [3.01..3.08] |
+| 0.5 | NQ | 30.60 [30.56..30.76] | 69.40 [69.24..69.44] | 4.92 [4.91..4.94] |
+| 0.5 | LeastConn | 31.07 [31.00..31.15] | 68.93 [68.85..69.00] | 5.09 [5.06..5.10] |
+| 0.5 | SmoothWRR | 20.00 [20.00..20.00] | 80.00 [80.00..80.00] | 5.04 [4.96..5.08] |
+| 0.9 | SED | 12.53 [12.26..12.95] | 87.47 [87.05..87.74] | 9.21 [9.02..9.55] |
+| 0.9 | NQ | 20.98 [20.87..21.04] | 79.02 [78.96..79.13] | 7.50 [7.33..7.82] |
+| 0.9 | LeastConn | 21.74 [21.55..21.79] | 78.26 [78.21..78.45] | 8.46 [8.28..8.78] |
+| 0.9 | SmoothWRR | 20.00 [20.00..20.00] | 80.00 [80.00..80.00] | 19.28 [18.18..20.51] |
+
+Reading it: at load 0.1, SED sends every idle pick to the heavy nodes, which is also its lowest latency here (2.52
+ticks against 6.23 for NQ and LeastConn), because in this model a heavy node is faster. NQ and LeastConn split idle
+picks across all eight nodes. At load 0.9 the worst latency is SmoothWRR's (19.28), the load-blind reference, and
+SED's is 9.21 against NQ's 7.50. nginx `least_conn` splits idle ties by weight (source fact, above); under mixed
+weights that is a different tie rule from all three, and no number is given for it.
+
 ## Then wire it
 
 Once you have picked a strategy, [RECIPES.md](./RECIPES.md) shows the real wiring: the shared

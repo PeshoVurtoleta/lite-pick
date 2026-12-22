@@ -45,6 +45,11 @@ AZ-aware routing, the lite-await hedging combinator, and subsetting are queued p
 GUIDE.md is the "which of the ten strategies do I pick?" decision guide. The EXACT-O(log n)
 fewest-in-flight variant is a deferred @zakkster/lite-logn `BinaryHeap` optional-peer seam
 (decisions/0006), not this exact-O(cap) scan.
+RECIPES.md section 18: several workers, one pool -- stale in-flight counters (P2C on a stale shared copy, LeastConn
+on per-process live counts; a model, not NGINX).
+RECIPES.md section 19: slow start -- ramp a recovered backend back in with setWeight (weights x100), one owner.
+GUIDE.md "Coming from NGINX? -- the directive map": nginx upstream directive -> nearest lite-pick piece; maps
+meanings only, NGINX was not run, no speed comparison; plus "SED and NQ at low load" (a model).
 
 M10 (1.0.0) adds WeightedRandomBalancer (decisions/0012): O(1) weighted-random selection via an inline
 Vose/Walker ALIAS TABLE (one column draw + one probability compare -> a candidate), with REJECTION-

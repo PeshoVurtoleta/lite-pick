@@ -136,7 +136,7 @@ jobs:
           '
 
   # The capstone's headless kernel (pickEcosystem/live, research/capstone-P1-spec.md F8): its own package.json
-  # pins the published bricks (lite-pick 1.1.0, lite-worker-pool 1.1.0, the di-* line). `npm test` runs the gates
+  # pins the published bricks (lite-pick 1.1.0, lite-worker-pool 1.2.0, the di-* line). `npm test` runs the gates
   # over virtual workers (deterministic); G10 re-runs G1 + G2 against THIS working tree's Pick.js, and the kernel
   # OVERLAY (below) re-runs the whole suite against the repo ROOT Pick.js / Pool.js, so a kernel change cannot
   # silently break the capstone. `npm run smoke` MEASURES this host's saturating throughput with a throwaway
@@ -162,7 +162,7 @@ jobs:
       # (sha256-verified, each overlaid file confirmed to resolve INSIDE the temp tree, info line names the files
       # that differ from pinned 1.1.0), then its must-fail controls (a clean root -> exit 0; a mutant root Pool.js
       # -> non-zero naming G8; a root missing Pool.js -> exit 2; a symlinked lite-pick whose scratch target stays
-      # byte-unchanged). Needs only live/node_modules.
+      # byte-unchanged; a symlinked live/node_modules whose install stays untouched). Needs only live/node_modules.
       - run: npm run overlay
       - run: npm run overlay:teeth
       # P3 graceful shutdown over REAL worker_threads: clean (code 0) + DEADLINE (code 2), each with a sabotage

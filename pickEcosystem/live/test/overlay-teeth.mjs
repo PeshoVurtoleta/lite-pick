@@ -11,14 +11,17 @@
  *      install inside its own temp tree and NEVER write THROUGH the link -- the link TARGET's Pool.js sha is
  *      unchanged after a full run, and the run still overlays correctly (exit 0). A cheap teeth proof shows the
  *      old write-through copy WOULD have clobbered that target, so the sha-unchanged check is not vacuous.
+ *   5. a copy of the repo whose live/node_modules is itself a SYMLINK (a review copy): control 4 re-links lite-pick
+ *      inside its scratch repo, and must never reach the install behind that link. The scratch copy gets a real
+ *      node_modules folder, and the guard refuses a scratch path that resolves outside its scratch repo.
  * Prints "ok (N controls)" and exits 0, or names the control and exits 1. Run by `npm run overlay:teeth`.
  *
  * The link TARGET is always a SCRATCH copy of the package -- never the repo root or the real live/node_modules.
  */
 
-import { copyFileSync, cpSync, writeFileSync, readFileSync, mkdtempSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { copyFileSync, cpSync, writeFileSync, readFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, realpathSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -35,6 +38,28 @@ const check = (ok, what, detail) => { log((ok ? '  ok   ' : '  FAIL ') + what + 
 // capture BOTH streams: the overlaid `npm test` prints to the child overlay's stdout (inherited), so the gate
 // name a mutant trips lands there -- a fail-closed overlay abort lands on stderr.
 const runOverlay = (args, script) => spawnSync(process.execPath, [script || overlay, ...args], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+
+const NM = ['pickEcosystem', 'live', 'node_modules'];
+/**
+ * Copy `from`'s pickEcosystem/ to `to`, with live/node_modules as a REAL folder even when `from` has a symlink
+ * there. It is copied on its own because, without a `filter`, cpSync's `dereference` follows the copied ROOT only: on
+ * Node 26 a symlink below it stays a symlink, and a write in the copy then lands in the install it points to. Links
+ * INSIDE node_modules can still survive this copy; linkLitePick's guard covers a linked @zakkster.
+ */
+function copyPickEcosystem(from, to) {
+    const nm = join(from, ...NM);
+    cpSync(join(from, 'pickEcosystem'), join(to, 'pickEcosystem'), { recursive: true, dereference: true, filter: (src) => src !== nm && !src.startsWith(nm + sep) });
+    cpSync(realpathSync(nm), join(to, ...NM), { recursive: true, dereference: true });
+}
+/** Replace `repo`'s installed lite-pick by a link to `target`. Throws, before any write, if that path is outside `repo`. */
+function linkLitePick(repo, target) {
+    const scope = realpathSync(join(repo, ...NM, '@zakkster'));
+    if (!scope.startsWith(realpathSync(repo) + sep)) throw new Error('overlay-teeth: ' + scope + ' is outside the scratch repo ' + repo + ' -- refusing to re-link lite-pick there');
+    const link = join(scope, 'lite-pick');
+    rmSync(link, { recursive: true, force: true });
+    symlinkSync(target, link);
+    return link;
+}
 
 // control 0: a CLEAN root overlays and the suite passes -> exit 0 ------------------------------
 {
@@ -94,14 +119,14 @@ const G8_FAILED = /^\s*(?:not ok \d+ - |\u2716 )G8[^\n]*/m;
     const target = mkdtempSync(join(tmpdir(), 'overlay-teeth-link-target-'));
     try {
         cpSync(realpathSync(pinnedPkg), target, { recursive: true, dereference: true });
+        // a FILE-level link inside the package survives that copy, and the old write-through below would follow it
+        for (const f of FILES) { rmSync(join(target, f), { force: true }); copyFileSync(join(pinnedPkg, f), join(target, f)); }
         const origSha = sha256(join(target, 'Pool.js'));
-        // build the scratch repo (dereference so the copy itself has no stray links), then swap lite-pick for a link
-        cpSync(join(repoRoot, 'pickEcosystem'), join(scratchRepo, 'pickEcosystem'), { recursive: true, dereference: true });
+        // build the scratch repo (with a real node_modules folder of its own), then swap its lite-pick for a link
+        copyPickEcosystem(repoRoot, scratchRepo);
         cpSync(join(repoRoot, 'demo'), join(scratchRepo, 'demo'), { recursive: true, dereference: true });
         for (const f of FILES) copyFileSync(join(repoRoot, f), join(scratchRepo, f));
-        const scratchLink = join(scratchRepo, 'pickEcosystem', 'live', 'node_modules', '@zakkster', 'lite-pick');
-        rmSync(scratchLink, { recursive: true, force: true });
-        symlinkSync(target, scratchLink);
+        const scratchLink = linkLitePick(scratchRepo, target);
         check(sha256(join(scratchLink, 'Pool.js')) === origSha, 'the scratch lite-pick is a link onto the scratch target');
 
         const scratchOverlay = join(scratchRepo, 'pickEcosystem', 'live', 'test', 'overlay.mjs');
@@ -123,5 +148,28 @@ const G8_FAILED = /^\s*(?:not ok \d+ - |\u2716 )G8[^\n]*/m;
     }
 }
 
+// control 5: live/node_modules is a SYMLINK -- control 4's re-link must not reach the install behind it -------
+{
+    // Everything is scratch: a stand-in install, a repo whose live/node_modules links to it, and a copy of that repo.
+    const dirs = ['install', 'repo', 'copy', 'target'].map((n) => mkdtempSync(join(tmpdir(), 'overlay-teeth-nm-' + n + '-')));
+    const [install, repo, copy, target] = dirs;
+    const installed = join(install, '@zakkster', 'lite-pick');
+    const origSha = sha256(join(pinnedPkg, 'Pool.js'));
+    const intact = () => !lstatSync(installed).isSymbolicLink() && sha256(join(installed, 'Pool.js')) === origSha;
+    try {
+        cpSync(realpathSync(pinnedPkg), installed, { recursive: true, dereference: true });
+        mkdirSync(join(repo, 'pickEcosystem', 'live'), { recursive: true });
+        symlinkSync(install, join(repo, ...NM));
+        copyPickEcosystem(repo, copy);
+        check(!lstatSync(join(copy, ...NM)).isSymbolicLink(), 'a symlinked live/node_modules is copied as a real folder');
+        linkLitePick(copy, target);
+        check(intact(), 'the install behind a symlinked live/node_modules is untouched by the re-link');
+        // teeth: on the repo itself, where the link IS live/node_modules, the guard must refuse before any write.
+        let refused = '';
+        try { linkLitePick(repo, target); } catch (e) { refused = e.message; }
+        check(/outside the scratch repo/.test(refused) && intact(), 'the guard refuses to re-link through a symlinked live/node_modules', refused ? 'refused' : 'NOT refused');
+    } finally { for (const d of dirs) rmSync(d, { recursive: true, force: true }); }
+}
+
 if (fails) { process.stderr.write('', () => process.exit(1)); }
-else process.stdout.write('ok (5 controls)\n', () => process.exit(0));
+else process.stdout.write('ok (6 controls)\n', () => process.exit(0));

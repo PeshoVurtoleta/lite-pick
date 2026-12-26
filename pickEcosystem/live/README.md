@@ -127,7 +127,8 @@ cycles 50 and 350 puts 75 KB of its 79 KB in compiled code (V8 optimizing more f
 - **Engine A (default) allocates nothing per request**: 0 scavenges over 1.9M requests on Node 26 (2 one-off on
   Node 22), whole steady state included -- traffic, picks, replies, feedback, the fleet tick, event emits.
   Engine B (`/pool` + `submit`, a Promise per request) ~2.9 KB/request. Over real threads Node's MessagePort
-  adds ~1.1-1.4 KB/job (measured in lite-worker-pool 1.1.0) -- the transport's, not this code's.
+  adds 363 B/job on the main thread on Node 26.8.2 and 479 B on Node 22.23.4 (the bare message there and back, from
+  lite-worker-pool's README) -- the transport's, not this code's.
 - **One 10x-slow worker, 2000 req/s, p99:** PeakEWMA 10.1 ms, LeastConn 30.3 ms, P2C 40.0 ms, RoundRobin 340 ms.
 - **Faults, no failed request OUTSIDE the fault's own window:** kill (failover + restart), 50% fail-fast
   (breaker opens, HalfOpen probe closes it), hang (out at 500 ms, respawned at ~1 s), crash loop (escalated
@@ -171,7 +172,8 @@ two runs byte-identical), `test/web.test.mjs` (W1-W6), `test/site.test.mjs` (S1-
 every overlaid file confirmed to resolve INSIDE the throwaway tree -- never written through a nested
 `node_modules/@zakkster/lite-pick` symlink; must-fail controls in `test/overlay-teeth.mjs` -- a mutant root
 Pool.js -> non-zero naming the G8 gate, a root missing Pool.js -> exit 2, and a symlinked lite-pick whose scratch
-link TARGET must be byte-unchanged after a full overlay run, with a clean-root exit-0 control),
+link TARGET must be byte-unchanged after a full overlay run, with a clean-root exit-0 control, and a symlinked
+`live/node_modules` whose install must stay untouched),
 `test/heartbeat-teeth.mjs` + `test/heartbeat.mjs` (above), `test/browser-smoke.mjs` (the BUILT site in
 headless Chrome over the DevTools protocol, zero dependencies: the hub and its links; the live page booted, the
 tour, kill / crash / flaky through its own keys -- one fault at a time, each worker back in rotation before the

@@ -5,8 +5,8 @@
  *       the 20 Hz fleet tick (health probes, breakers, the eligibility writer), event-bus emits -- allocates
  *       < 8 B per request, measured as an allocation RATE (scavenges at a pinned 1 MB young generation, the
  *       PerfGate method; test/rate-probe.mjs). Measured: 0 scavenges over 1.9M requests (Node 26), 2 one-off
- *       (Node 22). Virtual workers, so Node's MessagePort cost (~1.1-1.4 KB/job, disclosed in
- *       lite-worker-pool) is not in the window.
+ *       (Node 22). Virtual workers, so Node's MessagePort cost (363 B/job on the main thread on Node 26, 479 B on
+ *       Node 22, from lite-worker-pool's README) is not in the window.
  *   A1b engine A under a 5x OVERLOAD (34000 req/s, 5x the ~6833 virtual capacity): the admission shed path is
  *       O(1) small-integer math, so the whole steady state still allocates < 8 B per ARRIVAL (most are shed).
  *       Proves P4's admission did not add a per-request allocation. Overload is proven (arrivals >> served).

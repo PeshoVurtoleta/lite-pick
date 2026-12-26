@@ -104,7 +104,7 @@ test('W1 the import map and package.json pin the same versions, both ways; share
     // Control: one bumped version must be caught.
     const bumped = { ...map, '@zakkster/lite-pick': 'https://esm.sh/@zakkster/lite-pick@1.1.1' };
     assert.ok(driftErrors(bumped, pkg.dependencies).some((e) => /lite-pick/.test(e)), 'a bumped version is caught');
-    const unshared = { ...map, '@zakkster/lite-worker-pool': 'https://esm.sh/@zakkster/lite-worker-pool@1.1.0' };
+    const unshared = { ...map, '@zakkster/lite-worker-pool': 'https://esm.sh/@zakkster/lite-worker-pool@1.2.0' };
     assert.ok(driftErrors(unshared, pkg.dependencies).some((e) => /second instance/.test(e)), 'a missing ?external= is caught');
 });
 

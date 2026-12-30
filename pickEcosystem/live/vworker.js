@@ -16,15 +16,21 @@
 
 import { CTL_UNITS, CTL_SLOW, CTL_FAIL, CTL_HANG, CTL_CRASH, UNITS_PER_MS, failsAt } from './job.js';
 
-const RING = 8;                       // >= lite-worker-pool's max slots
+// Jobs one virtual worker can hold in flight. lite-worker-pool allows more slots than this (up to 256 since 1.3.0), so
+// more is refused, never wrapped: by createVirtualWorkers when it is given `slots`, else by send() on a full ring.
+const RING = 8;
 const FAIL_MSG = Object.freeze({ message: 'fail-fast' });
 
 /**
- * @param {{ startupMs?: number, t0?: number }} [opts]
+ * @param {{ startupMs?: number, t0?: number, slots?: number }} [opts]  `slots`: the pool's slots per worker, an integer
+ *        in [1, RING], else a RangeError. Omitted: not checked here (spawn() is not told it); a send() past RING throws.
  * @returns {{ spawn: Function, advance: (t: number) => void, now: () => number, slots: object[] }}
  */
 export function createVirtualWorkers(opts) {
     const o = opts || {};
+    if (o.slots !== undefined && !(Number.isInteger(o.slots) && o.slots >= 1 && o.slots <= RING)) {
+        throw new RangeError('createVirtualWorkers: slots must be an integer in [1, ' + RING + '] (RING), got ' + String(o.slots));
+    }
     const startupMs = o.startupMs === undefined ? 5 : o.startupMs;
     let vt = o.t0 === undefined ? 1000 : o.t0;
     const slots = [];                 // slots[index] = the CURRENT transport of worker `index`
@@ -51,6 +57,7 @@ export function createVirtualWorkers(opts) {
         return {
             send(buf) {
                 if (tr.dead) return;
+                if (tr.count === RING) ringFull(tr.index);
                 const view = viewOf(tr, buf);
                 const c = tr.ctl;
                 const start = vt > tr.busyUntil ? vt : tr.busyUntil;
@@ -73,6 +80,11 @@ export function createVirtualWorkers(opts) {
             post(type, data) { if (type === 'lwp:ctl') tr.ctl.set(data.length > 5 ? data.subarray(0, 5) : data); },
             terminate() { tr.dead = true; tr.count = 0; },
         };
+    }
+
+    // Cold: one more job would overwrite the oldest one in flight.
+    function ringFull(index) {
+        throw new RangeError('virtual worker ' + index + ' already holds RING = ' + RING + ' jobs: use slots <= ' + RING);
     }
 
     // The slot-local view cache: the set ping-pongs the same `slots` buffers, so each is seen once.

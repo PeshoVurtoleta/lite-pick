@@ -6,14 +6,15 @@
 import * as pinnedLp from '@zakkster/lite-pick';
 import * as poolMod from '@zakkster/lite-pick/pool';
 import * as wp from '@zakkster/lite-worker-pool';
-import { bootKernel } from './kernel.js';
+import { bootKernel, DEFAULTS } from './kernel.js';
 import { createVirtualWorkers } from './vworker.js';
 
 export const flush = () => new Promise((r) => setImmediate(r));
 
 export async function bootVirtual(config, opts) {
     const o = opts || {};
-    const hub = createVirtualWorkers();
+    // The EFFECTIVE slots (as bootKernel merges them): more than a virtual worker's ring holds rejects before anything boots.
+    const hub = createVirtualWorkers({ slots: { ...DEFAULTS, ...(config || {}) }.slots });
     let booted = null, failed = null;
     bootKernel({
         lp: o.lp || pinnedLp, poolMod: o.poolMod || poolMod, wp, spawn: hub.spawn, now: hub.now, config,

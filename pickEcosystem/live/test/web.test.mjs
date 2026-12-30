@@ -104,8 +104,14 @@ test('W1 the import map and package.json pin the same versions, both ways; share
     // Control: one bumped version must be caught.
     const bumped = { ...map, '@zakkster/lite-pick': 'https://esm.sh/@zakkster/lite-pick@1.1.1' };
     assert.ok(driftErrors(bumped, pkg.dependencies).some((e) => /lite-pick/.test(e)), 'a bumped version is caught');
-    const unshared = { ...map, '@zakkster/lite-worker-pool': 'https://esm.sh/@zakkster/lite-worker-pool@1.2.0' };
-    assert.ok(driftErrors(unshared, pkg.dependencies).some((e) => /second instance/.test(e)), 'a missing ?external= is caught');
+    // Control: the pool's own entry without ?external= -- derived from the map, so its version never goes stale and
+    // the missing ?external= is the ONLY reason it fails.
+    const pool = '@zakkster/lite-worker-pool';
+    const bare = map[pool].replace(/\?external=[^&]*$/, '');
+    assert.notEqual(bare, map[pool], 'the pool entry carries ?external=');
+    const errs = driftErrors({ ...map, [pool]: bare }, pkg.dependencies);
+    assert.equal(errs.length, 1, 'exactly one violation: ' + JSON.stringify(errs));
+    assert.match(errs[0], /second instance/, 'a missing ?external= is caught');
 });
 
 test('W2 the browser module graph: no node: module, every bare import mapped, every file present', () => {

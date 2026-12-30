@@ -164,7 +164,10 @@ ran-and-failed -- a request that ran and then met a full queue is a failure not 
 count -- A2 engine B is the must-fail instrument control; retention **R1** 1000 supervised respawns, **R2** 200
 scope rebuilds, **R3** 20 boot/deadline-shutdown cycles, each with a pin-everything control). This alloc suite
 IS the package's torture harness (lite-leak retention kernels + the PerfGate scavenge-count method), run in
-`npm test`. `test/driver.test.mjs` (Pool Scope's real snapshot), `test/tui.test.mjs` (the live TUI scripted;
+`npm test`. `test/pool13.test.mjs` (the kernel over lite-worker-pool 1.3.0: V1-V2 the virtual worker refuses a job
+past its 8-job ring; T1-T2 a teardown with requests in flight counts every request once, on both engines; R1-R5
+a restart whose spawn throws, a double kill, a dispose while a worker is starting; no row may leave an unhandled
+rejection), `test/driver.test.mjs` (Pool Scope's real snapshot), `test/tui.test.mjs` (the live TUI scripted;
 two runs byte-identical), `test/web.test.mjs` (W1-W6), `test/site.test.mjs` (S1-S3), `test/tour.test.mjs`
 (U1-U2), `test/smoke.mjs` (real threads, measured rate; `SMOKE_OVERLOAD=5` proves the shed path),
 `test/shutdown-real.mjs` (`npm run shutdown:real`: clean + deadline over real worker_threads, each with a sabotage control),

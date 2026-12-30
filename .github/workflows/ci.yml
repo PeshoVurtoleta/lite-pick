@@ -136,7 +136,7 @@ jobs:
           '
 
   # The capstone's headless kernel (pickEcosystem/live, research/capstone-P1-spec.md F8): its own package.json
-  # pins the published bricks (lite-pick 1.1.0, lite-worker-pool 1.2.0, the di-* line). `npm test` runs the gates
+  # pins the published bricks (lite-pick 1.1.0, lite-worker-pool 1.3.0, the di-* line). `npm test` runs the gates
   # over virtual workers (deterministic); G10 re-runs G1 + G2 against THIS working tree's Pick.js, and the kernel
   # OVERLAY (below) re-runs the whole suite against the repo ROOT Pick.js / Pool.js, so a kernel change cannot
   # silently break the capstone. `npm run smoke` MEASURES this host's saturating throughput with a throwaway

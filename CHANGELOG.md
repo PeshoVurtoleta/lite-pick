@@ -16,6 +16,19 @@ All notable changes to `@zakkster/lite-pick` are documented here. The format fol
   NGINX.
   RECIPES.md section 15 Gotchas gains the Pool clock note (a bare `fetch()` resolves at the response headers).
 
+### Changed
+
+- **LeastConn `ties: 'random'` reads a node's load before it asks "is it up".** One line moved in
+  `LeastConnBalancer._pickRandom()`. The picks and the seeded draws are the same (old against new: 57,600 `pick()`
+  calls in this mode, 0 mismatches, on each of Node 26.8.2, 24.22.3 and 22.23.5), so a seed keeps its sequence. Time
+  per pick, new over old, at 64 nodes with about 3 requests in flight per node that is up, arriving and ending at
+  random (REPORTED: one arm64 macOS host, 2026-12-30 and 2026-12-31, median of 10 rounds, Node 26 / 24 / 22): all
+  nodes up 0.94 / 0.93 / 0.94; half down 0.96 / not timed / 0.95; 90% down 1.02 / not timed / 1.02, about 1 ns slower
+  (the loads of down nodes are now read too). The gain depends on the pool: with one least-loaded node at every pick,
+  or with all loads equal, all nodes up, it read 0.99 and 1.02 on Node 26, 0.95 to 0.98 on Node 24 and 22. The default
+  `ties: 'rotate'`, SED and NQ are unchanged. The documented cost ranges of `ties: 'random'` (measured 2026-12-08)
+  were not measured again.
+
 ### Fixed
 
 - **`test/tools/lite-utils-run.mjs` (test-only, not shipped).** Only ESRCH now means the script's process group is

@@ -936,8 +936,8 @@ export class LeastConnBalancer extends BalancerBase {
         const cap = this._cap, el = this._eligible, inf = this._inflight, rng = this._rng;
         let best = -1, bestLoad = 0, c = 0, r = 0, x = rng._s | 0;
         for (let i = 0; i < cap; i++) {
+            const v = inf[i];
             if (el[i]) {
-                const v = inf[i];
                 if (best < 0 || v < bestLoad) { best = i; bestLoad = v; c = 1; r = 0; }
                 else if (v === bestLoad) {
                     if (r === 0) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; r = Math.floor(c / ((x >>> 0) / 4294967296)) + 1; }

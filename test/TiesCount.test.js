@@ -298,7 +298,7 @@ const MUTANTS = [
         // The scan no longer reads `eligible`, so the READS see it in every LeastConn row; the PICKS see it
         // only where a down node holds or ties the minimum.
         id: 'E20', what: "LeastConn 'random' ignores eligibility",
-        edits: [{ from: 'if (el[i]) {' + PAD16 + 'const v = inf[i];', to: 'if (true) {' + PAD16 + 'const v = inf[i];' }],
+        edits: [{ from: 'const v = inf[i];' + PAD12 + 'if (el[i]) {', to: 'const v = inf[i];' + PAD12 + 'if (true) {' }],
         cells: LC_CELLS, modes: ['random'],
         rows: ['lc-no-tie/random', 'lc-tie4/random', 'lc-tie64/random', 'lc-down-min/random', 'lc-restart/random'],
         seqRows: ['lc-down-min/random'], kinds: ['formula', 'pin', 'prng-state', 'reads', 'sequence'],
